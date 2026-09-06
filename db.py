@@ -101,7 +101,7 @@ def save_source_stats(results):
 
 def candidates_for_check(limit=0, only_unchecked=False, recheck_alive_first=True):
     """Ordered list of (ip, port, protocol): alive first (to refresh), then by score/recency."""
-    q = "SELECT ip, port, protocol, username, password FROM proxies "
+    q = "SELECT ip, port, protocol, username, password, alive FROM proxies "
     if only_unchecked:
         q += "WHERE last_checked IS NULL "
     q += "ORDER BY alive DESC, score DESC, last_seen DESC, last_checked ASC" if recheck_alive_first else "ORDER BY score DESC, last_seen DESC"

@@ -366,7 +366,7 @@ async def api_test_one(req: TestReq):
         raise HTTPException(503, "no judge reachable")
     stored = db.get_proxy(req.ip, req.port, req.protocol) or {}
     r = await check_one(req.ip, req.port, req.protocol, judges_full, own_ip, SETTINGS["timeout"], SETTINGS["https_check"], 0,
-                        stored.get("username"), stored.get("password"))
+                        stored.get("username"), stored.get("password"), retries=2)
     db.save_check_results([r])
     return r
 
@@ -421,7 +421,7 @@ async def api_check_custom(req: CustomReq):
         db.add_custom(entries)
     results = []
     await check_many(entries, judges, own_ip, concurrency=min(SETTINGS["concurrency"], 300), timeout=SETTINGS["timeout"],
-                     https_check=SETTINGS["https_check"], flush=lambda b: results.extend(b), flush_every=50)
+                     https_check=SETTINGS["https_check"], flush=lambda b: results.extend(b), flush_every=50, retries=1)
     if req.save:
         db.save_check_results(results)
     creds = {(e[0], e[1], e[2]): (e[3], e[4]) for e in entries}
@@ -452,7 +452,7 @@ async def api_test_many(req: ManyReq):
     JOB.set(own_ip=own_ip, judges=[j["url"] for j in judges])
     results = []
     await check_many(items, judges, own_ip, concurrency=min(SETTINGS["concurrency"], 300), timeout=SETTINGS["timeout"],
-                     https_check=SETTINGS["https_check"], flush=lambda b: results.extend(b), flush_every=50)
+                     https_check=SETTINGS["https_check"], flush=lambda b: results.extend(b), flush_every=50, retries=2)
     db.save_check_results(results)
     return {"total": len(results), "alive": sum(r["alive"] for r in results), "results": results}
 

@@ -13,7 +13,6 @@ JUDGES = [
     {"url": "http://www.proxy-listen.de/azenv.php", "kind": "azenv"},
     {"url": "http://httpheader.net/azenv.php", "kind": "azenv"},
     {"url": "http://proxyjudge.us/azenv.php", "kind": "azenv"},
-    {"url": "http://httpbin.org/get", "kind": "httpbin"},
 ]
 HTTPS_TARGET = "https://api.ipify.org?format=json"
 OWN_IP_URLS = ["https://api.ipify.org", "https://ifconfig.me/ip", "https://icanhazip.com"]
@@ -83,7 +82,19 @@ def judge_result(kind, body, own_ip):
     return exit_ip, "elite"
 
 
-async def check_one(ip, port, protocol, judges, own_ip, timeout, https_check, judge_idx, username=None, password=None):
+async def check_one(ip, port, protocol, judges, own_ip, timeout, https_check, judge_idx, username=None, password=None, retries=1):
+    """Test a proxy. On failure, retry through a different judge up to `retries` times, so a judge that a
+    particular proxy cannot reach does not get reported as a dead proxy."""
+    res = None
+    for attempt in range(retries + 1):
+        res = await _check_once(ip, port, protocol, judges, own_ip, timeout, https_check, judge_idx + attempt, username, password)
+        if res["alive"] or len(judges) < 2:
+            break
+        res["error"] = (res["error"] or "failed") + (f" (after {attempt + 1} judges)" if attempt else "")
+    return res
+
+
+async def _check_once(ip, port, protocol, judges, own_ip, timeout, https_check, judge_idx, username=None, password=None):
     judge = judges[judge_idx % len(judges)]
     res = {"ip": ip, "port": port, "protocol": protocol, "alive": False, "latency_ms": None,
            "exit_ip": None, "anonymity": None, "https_ok": None, "error": None, "judge": judge["url"]}
@@ -122,7 +133,7 @@ async def check_one(ip, port, protocol, judges, own_ip, timeout, https_check, ju
 
 
 async def check_many(candidates, judges, own_ip, concurrency=400, timeout=8, https_check=True,
-                     progress=None, stop_event=None, flush=None, flush_every=500):
+                     progress=None, stop_event=None, flush=None, flush_every=500, retries=None):
     """
     candidates: iterable of (ip, port, protocol) or (ip, port, protocol, username, password).
     progress(done, total, alive) called periodically; flush(list_of_results) called every flush_every results.
@@ -147,7 +158,9 @@ async def check_many(candidates, judges, own_ip, concurrency=400, timeout=8, htt
                 return
             ip, port, proto = cand[:3]
             user, pw = (cand[3], cand[4]) if len(cand) >= 5 else (None, None)
-            r = await check_one(ip, port, proto, judges, own_ip, timeout, https_check, i, user, pw)
+            was_alive = bool(cand[5]) if len(cand) >= 6 else True
+            rt = retries if retries is not None else (1 if was_alive else 0)
+            r = await check_one(ip, port, proto, judges, own_ip, timeout, https_check, i, user, pw, retries=rt)
             async with lock:
                 done += 1
                 alive += int(r["alive"])
