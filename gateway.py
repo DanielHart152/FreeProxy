@@ -1,53 +1,86 @@
 """Local rotating proxy gateway.
 
-Listens on 127.0.0.1:<port> as a plain HTTP proxy (supports absolute-URI requests and CONNECT).
-Every incoming connection is forwarded through one of the live proxies in the database
-(HTTP, SOCKS4 or SOCKS5 upstream), picked at random or sticky for N seconds. Failed upstreams are
-retried with another proxy and temporarily penalised.
+Listens on <bind>:<port> as a plain HTTP proxy (absolute-URI requests and CONNECT). Every incoming
+connection is forwarded through one of the live proxies in the database (HTTP, SOCKS4 or SOCKS5
+upstream). Selection is weighted by each proxy's observed success rate in this gateway (plus the
+success history stored in the database), failed upstreams are retried and penalised, connections
+that open a tunnel but then deliver nothing count as failures, and a background health loop
+re-verifies pool members and drops the ones that stopped working.
 
 Point any app at http://127.0.0.1:<port> and it gets rotation for free:
     curl -x http://127.0.0.1:8899 https://api.ipify.org
+Bind to 0.0.0.0 to share it on the LAN (set a username/password when you do).
 """
 import asyncio
 import base64
 import collections
 import random
+import socket
 import time
 from urllib.parse import urlsplit
 
+import aiohttp
+from aiohttp_socks import ProxyConnector, ProxyType as AType
 from python_socks import ProxyType
 from python_socks.async_.asyncio import Proxy
 
 PTYPE = {"socks4": ProxyType.SOCKS4, "socks5": ProxyType.SOCKS5}
+ATYPE = {"http": AType.HTTP, "socks4": AType.SOCKS4, "socks5": AType.SOCKS5}
+VERIFY_URL = ("http://www.msftconnecttest.com/connecttest.txt", "Microsoft Connect Test")
+
+
+def lan_ip():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return None
 
 
 class Gateway:
     def __init__(self):
         self.server = None
-        self.cfg = {"port": 8899, "protocol": "", "country": "", "https_only": False, "max_latency": 0,
-                    "sticky_sec": 0, "retries": 3, "timeout": 10}
+        self.cfg = {"port": 8899, "bind": "127.0.0.1", "auth_user": "", "auth_pass": "", "protocol": "", "country": "",
+                    "https_only": True, "reliable_only": False, "max_latency": 3000, "sticky_sec": 0, "retries": 3,
+                    "timeout": 10, "health_interval": 60}
         self.pool = []
         self.pool_ts = 0
-        self.penalty = {}          # key -> until timestamp
-        self.sticky = None         # (proxy, until)
-        self.stats = {"running": False, "port": None, "requests": 0, "ok": 0, "failed": 0, "active": 0,
-                      "bytes_up": 0, "bytes_down": 0, "started": None, "last_proxy": None, "pool_size": 0}
-        self.events = collections.deque(maxlen=30)
+        self.penalty = {}            # key -> until timestamp
+        self.pstats = {}             # key -> {"ok","fail","ms","last_ok","last_fail","checked"}
+        self.pending = {}            # key -> (ok_delta, fail_delta) not yet flushed to the database
+        self.sticky = None
+        self.stats = {"running": False, "port": None, "bind": None, "requests": 0, "ok": 0, "failed": 0, "active": 0,
+                      "bytes_up": 0, "bytes_down": 0, "started": None, "last_proxy": None, "pool_size": 0,
+                      "health_checks": 0, "health_dropped": 0, "lan_ip": None}
+        self.events = collections.deque(maxlen=40)
         self.pool_fn = None
+        self.feedback_fn = None
+        self.health_task = None
 
     # ---------- lifecycle ----------
-    async def start(self, pool_fn, cfg):
+    async def start(self, pool_fn, cfg, feedback_fn=None):
         if self.server:
             await self.stop()
         self.cfg.update({k: v for k, v in cfg.items() if k in self.cfg})
-        self.pool_fn = pool_fn
+        self.pool_fn, self.feedback_fn = pool_fn, feedback_fn
         self.refresh_pool(force=True)
-        self.server = await asyncio.start_server(self.handle, "127.0.0.1", int(self.cfg["port"]))
-        self.stats.update(running=True, port=int(self.cfg["port"]), started=time.time(), requests=0, ok=0, failed=0,
-                          active=0, bytes_up=0, bytes_down=0, last_proxy=None)
-        self.log(f"gateway listening on 127.0.0.1:{self.cfg['port']} with {len(self.pool)} proxies")
+        bind = self.cfg["bind"] or "127.0.0.1"
+        self.server = await asyncio.start_server(self.handle, bind, int(self.cfg["port"]))
+        self.stats.update(running=True, port=int(self.cfg["port"]), bind=bind, started=time.time(), requests=0, ok=0,
+                          failed=0, active=0, bytes_up=0, bytes_down=0, last_proxy=None, health_checks=0, health_dropped=0,
+                          lan_ip=lan_ip() if bind == "0.0.0.0" else None)
+        self.health_task = asyncio.create_task(self.health_loop())
+        self.log(f"listening on {bind}:{self.cfg['port']} with {len(self.pool)} proxies"
+                 + (" (LAN, password protected)" if bind == "0.0.0.0" and self.cfg["auth_user"] else
+                    " (LAN, NO PASSWORD - anyone on your network can use it)" if bind == "0.0.0.0" else ""))
 
     async def stop(self):
+        if self.health_task:
+            self.health_task.cancel()
+            self.health_task = None
         if self.server:
             self.server.close()
             try:
@@ -55,6 +88,7 @@ class Gateway:
             except Exception:
                 pass
             self.server = None
+        self.flush_feedback()
         self.stats.update(running=False, active=0)
         self.log("gateway stopped")
 
@@ -62,7 +96,10 @@ class Gateway:
         self.events.append({"t": time.time(), "msg": msg})
 
     def snapshot(self):
-        return {**self.stats, "cfg": self.cfg, "events": list(self.events), "pool_size": len(self.pool)}
+        top = sorted(self.pstats.items(), key=lambda kv: -(kv[1]["ok"] + kv[1]["fail"]))[:12]
+        return {**self.stats, "cfg": {k: v for k, v in self.cfg.items() if k != "auth_pass"}, "auth_set": bool(self.cfg["auth_pass"]),
+                "events": list(self.events), "pool_size": len(self.pool), "penalised": sum(1 for v in self.penalty.values() if v > time.time()),
+                "top": [{"proxy": k, **v} for k, v in top]}
 
     # ---------- proxy selection ----------
     def refresh_pool(self, force=False):
@@ -74,6 +111,25 @@ class Gateway:
             self.pool_ts = time.time()
             self.stats["pool_size"] = len(self.pool)
 
+    @staticmethod
+    def _key(p):
+        return f"{p['protocol']}://{p['ip']}:{p['port']}"
+
+    def _stat(self, p):
+        return self.pstats.setdefault(self._key(p), {"ok": 0, "fail": 0, "ms": None, "last_ok": None, "last_fail": None, "checked": 0})
+
+    def weight(self, p):
+        """Success-rate prior from the database plus what this gateway has seen. Unknown proxies start neutral."""
+        st = self._stat(p)
+        ok = st["ok"] + int(p.get("gw_ok") or 0)
+        fail = st["fail"] + int(p.get("gw_fail") or 0)
+        w = (ok + 1) / (ok + fail + 2)                       # Laplace-smoothed success rate
+        if p.get("reliable"):
+            w *= 1.5
+        if p.get("latency_ms"):
+            w *= max(0.4, 1 - p["latency_ms"] / 10000)
+        return w ** 2
+
     def pick(self):
         self.refresh_pool()
         now = time.time()
@@ -84,23 +140,78 @@ class Gateway:
             cands = self.pool
         if not cands:
             return None
-        p = random.choice(cands)
+        p = random.choices(cands, weights=[self.weight(c) for c in cands], k=1)[0]
         if self.cfg["sticky_sec"]:
             self.sticky = (p, now + int(self.cfg["sticky_sec"]))
         return p
 
-    @staticmethod
-    def _key(p):
-        return f"{p['protocol']}://{p['ip']}:{p['port']}"
+    def record(self, p, ok, ms=None, penalty=90):
+        st = self._stat(p)
+        if ok:
+            st["ok"] += 1
+            st["last_ok"] = time.time()
+            if ms is not None:
+                st["ms"] = int(ms if st["ms"] is None else (st["ms"] * 0.7 + ms * 0.3))
+        else:
+            st["fail"] += 1
+            st["last_fail"] = time.time()
+            self.penalty[self._key(p)] = time.time() + penalty
+        d = self.pending.get(self._key(p), (0, 0))
+        self.pending[self._key(p)] = (d[0] + int(ok), d[1] + int(not ok))
 
-    def penalise(self, p, sec=90):
-        self.penalty[self._key(p)] = time.time() + sec
+    def flush_feedback(self):
+        if self.feedback_fn and self.pending:
+            out = {}
+            for k, v in self.pending.items():
+                proto, rest = k.split("://", 1)
+                ip, port = rest.rsplit(":", 1)
+                out[(ip, int(port), proto)] = v
+            try:
+                self.feedback_fn(out)
+            except Exception as e:  # noqa
+                self.log(f"feedback flush failed: {e}")
+            self.pending = {}
+
+    # ---------- health loop ----------
+    async def health_loop(self):
+        try:
+            while True:
+                await asyncio.sleep(max(15, int(self.cfg["health_interval"])))
+                self.refresh_pool(force=True)
+                now = time.time()
+                cands = [p for p in self.pool if self.penalty.get(self._key(p), 0) < now]
+                cands.sort(key=lambda p: self._stat(p)["checked"])          # least recently verified first
+                batch = cands[:15]
+                if not batch:
+                    continue
+                results = await asyncio.gather(*(self.verify(p) for p in batch))
+                dropped = 0
+                for p, ok in zip(batch, results):
+                    self._stat(p)["checked"] = now
+                    if not ok:
+                        self.record(p, False, penalty=600)
+                        dropped += 1
+                self.stats["health_checks"] += len(batch)
+                self.stats["health_dropped"] += dropped
+                if dropped:
+                    self.log(f"health: {dropped} of {len(batch)} sampled proxies failed and were benched for 10 min")
+                self.flush_feedback()
+        except asyncio.CancelledError:
+            pass
+
+    async def verify(self, p):
+        try:
+            connector = ProxyConnector(proxy_type=ATYPE[p["protocol"]], host=p["ip"], port=p["port"], rdns=True,
+                                       username=p.get("username") or None, password=p.get("password") or None)
+            async with aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=self.cfg["timeout"])) as s:
+                async with s.get(VERIFY_URL[0], allow_redirects=False) as r:
+                    body = (await r.text(errors="replace")).strip()
+                    return r.status == 200 and body == VERIFY_URL[1]
+        except Exception:
+            return False
 
     # ---------- upstream connections ----------
     async def open_upstream(self, up, host, port, plain_http_head=None):
-        """Return (reader, writer) to `host:port` through upstream proxy `up`.
-        For plain HTTP requests via an HTTP upstream we connect to the upstream itself and let it proxy the
-        absolute-URI request (plain_http_head is written by the caller)."""
         t = self.cfg["timeout"]
         auth = ""
         if up.get("username"):
@@ -122,13 +233,28 @@ class Gateway:
         r, w = await asyncio.open_connection(sock=sock)
         return r, w, ""
 
+    # ---------- client auth ----------
+    def _authorised(self, head):
+        if not self.cfg["auth_user"]:
+            return True
+        want = base64.b64encode(f"{self.cfg['auth_user']}:{self.cfg['auth_pass']}".encode()).decode()
+        for ln in head.decode(errors="replace").split("\r\n"):
+            if ln.lower().startswith("proxy-authorization:") and ln.split(None, 2)[-1].strip() == want:
+                return True
+        return False
+
     # ---------- request handling ----------
     async def handle(self, reader, writer):
         self.stats["requests"] += 1
         self.stats["active"] += 1
         up = None
+        conn = {"up": 0, "down": 0, "t0": time.perf_counter()}
         try:
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 15)
+            if not self._authorised(head):
+                writer.write(b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"gateway\"\r\nContent-Length: 0\r\n\r\n")
+                await writer.drain()
+                return
             first = head.split(b"\r\n")[0].decode(errors="replace")
             parts = first.split(" ")
             if len(parts) < 3:
@@ -153,15 +279,13 @@ class Gateway:
                 if not up:
                     break
                 try:
-                    if plain and up["protocol"] == "http":
-                        ur, uw, auth = await self.open_upstream(up, host, port, plain_http_head=head)
-                        hdr = self._rewrite_head(head, None, auth)
-                    else:
-                        ur, uw, auth = await self.open_upstream(up, host, port)
-                        hdr = self._rewrite_head(head, plain[1], "") if plain else None
+                    # always tunnel (CONNECT / SOCKS) - that is what the checker verified the upstream for;
+                    # many free HTTP proxies refuse absolute-URI requests but accept CONNECT to port 80
+                    ur, uw, auth = await self.open_upstream(up, host, port)
+                    hdr = self._rewrite_head(head, plain[1], "") if plain else None
                     break
                 except Exception as e:  # noqa
-                    self.penalise(up)
+                    self.record(up, False)
                     self.log(f"{self._key(up)} failed for {host}: {str(e)[:60]}")
                     ur = uw = None
             if not uw:
@@ -170,12 +294,20 @@ class Gateway:
                 await writer.drain()
                 return
             self.stats["last_proxy"] = self._key(up)
-            self.stats["ok"] += 1
             if plain:
                 uw.write(hdr)
             else:
                 writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
-            await asyncio.gather(self._pipe(reader, uw, "up"), self._pipe(ur, writer, "down"))
+            conn["expect_tls"] = (plain is None and port == 443)
+            await asyncio.gather(self._pipe(reader, uw, "up", conn), self._pipe(ur, writer, "down", conn, expect_http=bool(plain)))
+            # post-tunnel verdict: the client sent data but nothing came back -> the upstream is broken
+            if conn["down"] == 0 and (conn["up"] > 0 or plain) or conn.get("bad_http"):
+                self.stats["failed"] += 1
+                self.record(up, False)
+                self.log(f"{self._key(up)} opened but returned nothing for {host}")
+            else:
+                self.stats["ok"] += 1
+                self.record(up, True, (time.perf_counter() - conn["t0"]) * 1000)
         except Exception:
             pass
         finally:
@@ -194,7 +326,7 @@ class Gateway:
         out = [lines[0]]
         for ln in lines[1:]:
             low = ln.lower()
-            if low.startswith(("proxy-connection:", "connection:", "keep-alive:")) or not ln:
+            if low.startswith(("proxy-connection:", "connection:", "keep-alive:", "proxy-authorization:")) or not ln:
                 continue
             out.append(ln)
         out.append("Connection: close")
@@ -202,12 +334,20 @@ class Gateway:
             out.append(auth.strip())
         return ("\r\n".join(out) + "\r\n\r\n").encode()
 
-    async def _pipe(self, r, w, direction):
+    async def _pipe(self, r, w, direction, conn, expect_http=False):
+        first = True
         try:
             while True:
                 data = await r.read(65536)
                 if not data:
                     break
+                if first and direction == "down":
+                    if expect_http and not data.startswith(b"HTTP/"):
+                        conn["bad_http"] = True          # plain HTTP request answered with something that is not HTTP
+                    elif conn.get("expect_tls") and data[:1] != b"":
+                        conn["bad_http"] = True          # CONNECT to :443 answered with something that is not a TLS handshake
+                first = False
+                conn[direction] += len(data)
                 self.stats["bytes_up" if direction == "up" else "bytes_down"] += len(data)
                 w.write(data)
                 await w.drain()

@@ -21,8 +21,10 @@ Then open http://127.0.0.1:8765
 | Step | What happens |
 |---|---|
 | Fetch | All enabled sources in `sources.py` are downloaded concurrently (≈20 s for 180+ sources). Each has a parser: plain text, JSON, the free-proxy-list.net table, base64-obfuscated sites (advanced.name, proxy-list.org, free-proxy.cz), or a loose HTML scanner. Results are merged by `(ip, port, protocol)` and stored in SQLite with the list of sources that mention them. |
-| Check | Candidates are ordered (currently alive first, then by how many sources and whether any is a live-checked list) and tested through a proxy judge (`azenv.net` and friends, probed at start). Each test records latency, exit IP, anonymity (elite / anonymous / transparent, by comparing against your real IP and looking for `Via` / `X-Forwarded-For` headers), and optionally whether HTTPS `CONNECT` works. |
+| Pre-filter | Stage 1: a bare TCP connect on every unique ip:port at ~1500 concurrency (about 600 probes/s); closed ports are marked dead in one pass. Stage 2: a raw protocol handshake on the open ports (SOCKS5 hello, SOCKS4 connect, or CONNECT + fetch of a known page for HTTP); anything that does not speak its protocol is rejected. Together they turn ~850k candidates into a few thousand real proxies in about 20 minutes, so "Max proxies to check" can stay at 0 (everything). |
+| Check | The survivors (plus every proxy that was live last time) are tested through a proxy judge (`azenv.net` and friends, probed at start). Each test records latency, exit IP, anonymity (elite / anonymous / transparent, by comparing against your real IP and looking for `Via` / `X-Forwarded-For` headers), and optionally whether HTTPS `CONNECT` works. |
 | Geolocate | Alive IPs are batch-resolved via ip-api.com (country, city, ISP), rate-limited to the free tier. |
+| History | Every check of a proxy that is or was live is kept for 7 days in the `checks` table. After each run the 24-hour uptime, the start of the current uninterrupted live streak and a **reliable** flag (live now, 3+ checks in 24h, 90%+ uptime, up for 20h+) are recomputed. The Proxies page has a *Reliable 24h* filter and column, the drawer shows a check-history strip, and `live_reliable_24h.txt` is exported. |
 | Prune | Proxies that fail N consecutive checks are deleted so the database does not grow forever. |
 | Schedule | "Auto-run every N min" repeats Fetch + Check unattended. |
 
@@ -64,9 +66,11 @@ last error and the judge used. Click ⓘ on any row to see all of them; CSV/JSON
 
 ## Tools tab
 
-- **Local rotating gateway** – start a plain HTTP proxy on `127.0.0.1:<port>` (default 8899). Every connection is forwarded through a
-  different live proxy (HTTP, SOCKS4 or SOCKS5 upstream, HTTP and HTTPS/CONNECT clients), with retry on failure and temporary
-  penalty for bad upstreams. Filters: protocol, country, HTTPS-capable, max latency, sticky seconds. Use it as
+- **Local rotating gateway** – start a plain HTTP proxy on `127.0.0.1:<port>` (default 8899). Every connection is tunnelled through a
+  live proxy (HTTP, SOCKS4 or SOCKS5 upstream; HTTP and HTTPS clients). Selection is weighted by each proxy's success rate
+  (in this gateway plus history stored in the database), tunnels that open but deliver nothing count as failures, failed
+  upstreams are benched, and a health loop re-verifies pool members every minute. Filters: protocol, country, HTTPS-capable,
+  reliable-only, max latency, sticky seconds. *Share on LAN* binds to 0.0.0.0 with optional username/password (HTTP 407 otherwise). Use it as
   `curl -x http://127.0.0.1:8899 https://api.ipify.org` or `proxies={"http":..., "https":...}` in Python.
 - **Check a target site** – fetch any URL through N random live proxies (or your selection) and see status code, time, size and page title.
 - **Speed test** – ~1 MB download through a proxy (drawer "measure" button, or bulk "Speed test" on a selection); stored as `speed_kbps`.

@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import db
-from checker import check_many, check_one, get_own_ip, probe_judges, speed_test, target_check
+from checker import check_many, check_one, get_own_ip, probe_judges, speed_test, target_check, tcp_prefilter, proto_prefilter
 from gateway import GATEWAY
 from fetcher import fetch_all, expand_meta
 from geo import geolocate
@@ -23,10 +23,12 @@ from sources import SOURCES, META_SOURCES, parse_text_auth, norm_proto
 ROOT = Path(__file__).parent
 SETTINGS_PATH = ROOT / "settings.json"
 DEFAULT_SETTINGS = {
-    "concurrency": 400, "timeout": 8, "https_check": True, "geo": True, "max_check": 40000,
+    "concurrency": 400, "timeout": 8, "https_check": True, "geo": True, "max_check": 0,
+    "prefilter": True, "prefilter_concurrency": 1500, "prefilter_timeout": 2.5,
     "prune_after_fails": 3, "auto_enabled": False, "auto_interval_min": 30, "fetch_timeout": 30,
     "disabled_sources": [], "webshare_api_key": "", "export_dir": "exports",
-    "gateway": {"port": 8899, "protocol": "", "country": "", "https_only": True, "max_latency": 0, "sticky_sec": 0, "retries": 3, "timeout": 10},
+    "gateway": {"port": 8899, "bind": "127.0.0.1", "auth_user": "", "auth_pass": "", "protocol": "", "country": "", "https_only": True,
+                "reliable_only": False, "max_latency": 3000, "sticky_sec": 0, "retries": 3, "timeout": 10, "health_interval": 60},
 }
 VERIFIED_PREFIXES = ("ProxyScrape", "Geonode", "Proxifly", "monosans", "jetkai", "iplocate", "roosterkid", "ShiftyTR",
                      "spys.me", "free-proxy-list.net", "sslproxies", "us-proxy", "socks-proxy", "advanced.name", "DataBay",
@@ -121,8 +123,9 @@ async def step_fetch():
     JOB.set(message=f"Merging {len(merged):,} unique candidates into database…")
     new = await asyncio.to_thread(db.upsert_candidates, merged, VERIFIED_NAMES)
     ok = sum(1 for r in results if not r["error"])
-    JOB.logline(f"Fetch: {ok}/{len(results)} sources OK, {len(merged):,} unique candidates, {new:,} new "
-                f"({time.time() - started:.0f}s)")
+    skipped = getattr(db.upsert_candidates, "last_skipped", 0)
+    JOB.logline(f"Fetch: {ok}/{len(results)} sources OK, {len(merged):,} unique candidates, {new:,} new, "
+                f"{skipped:,} skipped as recently proven dead ({time.time() - started:.0f}s)")
     # account-based providers (authenticated proxies)
     key = (SETTINGS.get("webshare_api_key") or "").strip()
     if key:
@@ -148,9 +151,47 @@ async def step_check():
         JOB.logline("No proxy judge reachable - cannot check proxies")
         return 0, 0
     cands = await asyncio.to_thread(db.candidates_for_check, SETTINGS["max_check"])
+    if SETTINGS.get("prefilter") and len(cands) > 2000:
+        # Stage 1: TCP connect on every unique ip:port (previously-live proxies skip straight to the full check)
+        t1 = time.time()
+        keep = [c for c in cands if c[5]]
+        rest = [c for c in cands if not c[5]]
+        pairs = list({(c[0], c[1]) for c in rest})
+        JOB.set(phase="prefiltering", done=0, total=len(pairs), alive=0,
+                message=f"TCP pre-filter: probing {len(pairs):,} unique ip:port at concurrency {SETTINGS['prefilter_concurrency']}")
+        JOB.logline(f"Pre-filter started: {len(pairs):,} unique ip:port from {len(rest):,} candidates ({len(keep):,} live ones skip it)")
+
+        def pprog(done, total, open_n):
+            JOB.set(done=done, total=total, alive=open_n, message=f"TCP pre-filter {done:,}/{total:,} — {open_n:,} ports open")
+
+        open_pairs, closed_n = await tcp_prefilter(pairs, concurrency=int(SETTINGS["prefilter_concurrency"]),
+                                                   timeout=float(SETTINGS["prefilter_timeout"]), progress=pprog,
+                                                   stop_event=JOB.stop_event, on_batch=db.mark_tcp_dead)
+        open_set = set(open_pairs)
+        rest = [c for c in rest if (c[0], c[1]) in open_set]
+        JOB.logline(f"Pre-filter done: {len(open_pairs):,} open, {closed_n:,} closed ({time.time() - t1:.0f}s); "
+                    f"{len(rest):,} protocol candidates go to the handshake probe")
+        if JOB.stop_event.is_set():
+            return 0, 0
+        # Stage 2: raw protocol handshake on the open ports (SOCKS hello / HTTP relay of a known page)
+        t2 = time.time()
+        JOB.set(phase="probing", done=0, total=len(rest), alive=0, message=f"Protocol handshake: probing {len(rest):,} candidates")
+
+        def hprog(done, total, ok_n):
+            JOB.set(done=done, total=total, alive=ok_n, message=f"Protocol handshake {done:,}/{total:,} — {ok_n:,} speak their protocol")
+
+        passing, failed_n = await proto_prefilter(rest, concurrency=int(SETTINGS["prefilter_concurrency"]) // 2,
+                                                  timeout=max(3.0, float(SETTINGS["prefilter_timeout"]) * 2), progress=hprog,
+                                                  stop_event=JOB.stop_event, on_batch=db.mark_proto_dead)
+        cands = keep + passing
+        JOB.logline(f"Handshake done: {len(passing):,} real proxies, {failed_n:,} rejected ({time.time() - t2:.0f}s); "
+                    f"{len(cands):,} candidates go to the full check")
+        if JOB.stop_event.is_set():
+            return 0, 0
     JOB.set(phase="checking", done=0, total=len(cands), alive=0,
             message=f"Checking {len(cands):,} proxies with {len(judges)} judges (own IP {own_ip})")
     JOB.logline(f"Check started: {len(cands):,} candidates, concurrency {SETTINGS['concurrency']}, timeout {SETTINGS['timeout']}s")
+    t_check = time.time()
 
     def prog(done, total, alive):
         JOB.set(done=done, total=total, alive=alive,
@@ -161,13 +202,15 @@ async def step_check():
 
     done, alive = await check_many(cands, judges, own_ip, concurrency=SETTINGS["concurrency"], timeout=SETTINGS["timeout"],
                                    https_check=SETTINGS["https_check"], progress=prog, stop_event=JOB.stop_event, flush=flush)
-    JOB.logline(f"Check finished: {done:,} checked, {alive:,} alive ({time.time() - started:.0f}s)")
+    JOB.logline(f"Full check finished: {done:,} checked, {alive:,} alive ({time.time() - t_check:.0f}s; whole pass {time.time() - started:.0f}s)")
     if SETTINGS["geo"] and not JOB.stop_event.is_set():
         ips = await asyncio.to_thread(db.alive_ips_missing_geo)
         if ips:
             JOB.set(phase="geolocating", done=0, total=len(ips), message=f"Geolocating {len(ips):,} alive IPs…")
             await geolocate(ips, db.apply_geo, progress=lambda d, t: JOB.set(done=d, total=t), stop_event=JOB.stop_event)
             JOB.logline(f"Geolocated {len(ips):,} IPs")
+    rel = await asyncio.to_thread(db.update_reliability)
+    JOB.logline(f"Reliability updated: {rel:,} proxies reliable over the last 24h")
     pruned = db.prune_dead(SETTINGS["prune_after_fails"])
     if pruned:
         JOB.logline(f"Pruned {pruned:,} proxies dead for {SETTINGS['prune_after_fails']}+ consecutive checks")
@@ -203,11 +246,13 @@ def write_exports():
         "live_socks5.txt": [line(r) for r in rows if r["protocol"] == "socks5"],
         "live_https_capable.txt": [line(r) for r in rows if r["https_ok"]],
         "live_elite_fast.txt": [line(r) for r in rows if r["anonymity"] == "elite" and (r["latency_ms"] or 9e9) < 2000],
+        "live_reliable_24h.txt": [line(r) for r in rows if r.get("reliable")],
     }
     for name, lines in files.items():
         (d / name).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
     slim = [{k: r[k] for k in ("protocol", "ip", "port", "latency_ms", "anonymity", "https_ok", "country_code", "country", "city",
-                                 "isp", "asn", "hosting", "speed_kbps", "last_checked", "username", "password")} for r in rows]
+                                 "isp", "asn", "hosting", "speed_kbps", "last_checked", "username", "password",
+                                 "uptime_24h", "checks_24h", "alive_since", "reliable")} for r in rows]
     (d / "live.json").write_text(json.dumps(slim, indent=1), encoding="utf-8")
     (d / "proxychains.conf").write_text("strict_chain\nproxy_dns\ntcp_read_time_out 15000\ntcp_connect_time_out 8000\n[ProxyList]\n" +
                                         "\n".join(f"{r['protocol']} {r['ip']} {r['port']}" + (f" {r['username']} {r['password'] or ''}" if r.get("username") else "")
@@ -233,6 +278,8 @@ async def run_pipeline(kind):
         JOB.set(phase="idle", message="Cancelled")
         JOB.logline("Job cancelled")
     except Exception as e:  # noqa
+        import traceback
+        traceback.print_exc()
         db.record_run(kind, started, fetched, new, checked, alive, f"error: {type(e).__name__}: {str(e)[:150]}")
         JOB.set(phase="idle", message=f"Error: {e}")
         JOB.logline(f"Job error: {type(e).__name__}: {e}")
@@ -272,6 +319,15 @@ LAST_AUTO = {"t": time.time()}
 
 @app.on_event("startup")
 async def _startup():
+    loop = asyncio.get_running_loop()
+
+    def quiet(loop_, ctx):
+        exc = ctx.get("exception")
+        if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)) and "_call_connection_lost" in str(ctx.get("handle", "")):
+            return          # Windows Proactor noise when a probed peer resets the socket
+        loop_.default_exception_handler(ctx)
+
+    loop.set_exception_handler(quiet)
     asyncio.create_task(scheduler())
 
 
@@ -297,6 +353,8 @@ def api_state():
     k = safe.get("webshare_api_key") or ""
     safe["webshare_api_key_set"] = bool(k)
     safe["webshare_api_key"] = (k[:4] + "…" + k[-4:]) if len(k) > 8 else ("set" if k else "")
+    if isinstance(safe.get("gateway"), dict):
+        safe["gateway"] = {**safe["gateway"], "auth_pass": "", "auth_pass_set": bool(safe["gateway"].get("auth_pass"))}
     contrib = sorted(db.source_alive_contrib().items(), key=lambda x: -x[1])[:10]
     return {"job": JOB.state, "stats": db.stats(), "settings": safe, "log": list(JOB.log)[-80:],
             "top_sources": [{"name": k, "n": v} for k, v in contrib], "gateway": GATEWAY.snapshot(),
@@ -327,10 +385,10 @@ async def api_stop():
 @app.get("/api/proxies")
 def api_proxies(protocol: str = None, alive: str = "1", anonymity: str = None, country: str = None,
                 https: int = 0, search: str = None, sort: str = "latency_ms", order: str = "asc",
-                page: int = 1, per_page: int = Query(100, le=1000), max_latency: int = None):
+                page: int = 1, per_page: int = Query(100, le=1000), max_latency: int = None, reliable: int = 0):
     alive_v = None if alive in ("", "all", None) else (alive == "1")
     total, rows = db.query_proxies(protocol or None, alive_v, anonymity or None, country or None, bool(https),
-                                   search or None, sort, order, page, per_page, max_latency)
+                                   search or None, sort, order, page, per_page, max_latency, bool(reliable))
     for r in rows:
         r["sources"] = json.loads(r["sources"])
         r["uptime_pct"] = round(100 * r["ok_count"] / r["check_count"], 1) if r.get("check_count") else None
@@ -400,7 +458,9 @@ def api_toggle_group(req: BulkToggleReq):
 def api_settings(body: dict):
     for k, v in body.items():
         if k == "gateway" and isinstance(v, dict):
-            g = dict(DEFAULT_SETTINGS["gateway"]); g.update(SETTINGS.get("gateway") or {}); g.update(v); SETTINGS["gateway"] = g
+            g = dict(DEFAULT_SETTINGS["gateway"]); g.update(SETTINGS.get("gateway") or {})
+            v = {kk: vv for kk, vv in v.items() if not (kk == "auth_pass" and vv == "")}   # empty password = keep current
+            g.update(v); SETTINGS["gateway"] = g
         elif k in DEFAULT_SETTINGS and k != "disabled_sources":
             SETTINGS[k] = type(DEFAULT_SETTINGS[k])(v) if not isinstance(DEFAULT_SETTINGS[k], bool) else bool(v)
     SETTINGS["concurrency"] = max(10, min(2000, SETTINGS["concurrency"]))
@@ -411,8 +471,8 @@ def api_settings(body: dict):
 
 @app.get("/api/export")
 def api_export(format: str = "txt", protocol: str = None, https: int = 0, anonymity: str = None,
-               max_latency: int = None, alive: int = 1, scheme: int = 1):
-    rows = db.export_rows(protocol or None, bool(alive), bool(https), anonymity or None, max_latency)
+               max_latency: int = None, alive: int = 1, scheme: int = 1, reliable: int = 0):
+    rows = db.export_rows(protocol or None, bool(alive), bool(https), anonymity or None, max_latency, bool(reliable))
     name = f"proxies_{protocol or 'all'}"
     if format == "json":
         for r in rows:
@@ -460,9 +520,9 @@ async def api_test_one(req: TestReq):
 
 @app.get("/api/random")
 def api_random(protocol: str = None, country: str = None, https: int = 0, anonymity: str = None,
-               max_latency: int = None, n: int = Query(1, le=100), format: str = "json"):
+               max_latency: int = None, n: int = Query(1, le=100), format: str = "json", reliable: int = 0):
     """Random live proxy - handy for scripts: curl 'http://127.0.0.1:8765/api/random?protocol=socks5&format=txt'"""
-    rows = db.random_alive(protocol or None, country or None, bool(https), anonymity or None, max_latency, n)
+    rows = db.random_alive(protocol or None, country or None, bool(https), anonymity or None, max_latency, n, bool(reliable))
     if format == "txt":
         return PlainTextResponse("\n".join(f"{r['protocol']}://{proxy_auth(r)}{r['ip']}:{r['port']}" for r in rows))
     for r in rows:
@@ -477,6 +537,7 @@ def api_proxy(ip: str, port: int, protocol: str):
         raise HTTPException(404, "not found")
     r["sources"] = json.loads(r["sources"])
     r["uptime_pct"] = round(100 * r["ok_count"] / r["check_count"], 1) if r.get("check_count") else None
+    r["history"] = db.history(ip, port, protocol)
     return r
 
 
@@ -550,10 +611,13 @@ class GatewayReq(BaseModel):
 
 @app.post("/api/gateway/start")
 async def api_gateway_start(req: GatewayReq):
-    g = dict(DEFAULT_SETTINGS["gateway"]); g.update(SETTINGS.get("gateway") or {}); g.update(req.cfg or {})
+    g = dict(DEFAULT_SETTINGS["gateway"]); g.update(SETTINGS.get("gateway") or {})
+    g.update({kk: vv for kk, vv in (req.cfg or {}).items() if not (kk == "auth_pass" and vv == "")})
+    if g.get("bind") == "0.0.0.0" and not (g.get("auth_user") and g.get("auth_pass")):
+        JOB.logline("Gateway bound to LAN without a password")
     SETTINGS["gateway"] = g; save_settings(SETTINGS)
     try:
-        await GATEWAY.start(db.pool_for_gateway, g)
+        await GATEWAY.start(db.pool_for_gateway, g, db.gateway_feedback)
     except OSError as e:
         raise HTTPException(400, f"cannot listen on port {g['port']}: {e}")
     return GATEWAY.snapshot()

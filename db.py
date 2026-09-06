@@ -41,6 +41,15 @@ def init():
         id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, started REAL, finished REAL,
         fetched INTEGER, new_proxies INTEGER, checked INTEGER, alive INTEGER, notes TEXT
     );
+    CREATE TABLE IF NOT EXISTS checks (
+        ip TEXT NOT NULL, port INTEGER NOT NULL, protocol TEXT NOT NULL, ts REAL NOT NULL,
+        alive INTEGER NOT NULL, latency_ms INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_checks_key ON checks(ip, port, protocol, ts);
+    CREATE INDEX IF NOT EXISTS idx_checks_ts ON checks(ts);
+    CREATE TABLE IF NOT EXISTS dead_cache (
+        ip TEXT NOT NULL, port INTEGER NOT NULL, until REAL NOT NULL, PRIMARY KEY (ip, port)
+    );
     CREATE TABLE IF NOT EXISTS geo_cache (
         ip TEXT PRIMARY KEY, country_code TEXT, country TEXT, city TEXT, isp TEXT, ts REAL
     );
@@ -50,7 +59,9 @@ def init():
     cols = {r[1] for r in con.execute("PRAGMA table_info(proxies)")}
     for col, typ in (("asn", "TEXT"), ("hosting", "INTEGER"), ("mobile", "INTEGER"), ("check_count", "INTEGER DEFAULT 0"),
                      ("timezone", "TEXT"), ("judge", "TEXT"), ("username", "TEXT"), ("password", "TEXT"),
-                     ("speed_kbps", "INTEGER"), ("speed_ts", "REAL"), ("verified", "INTEGER")):
+                     ("speed_kbps", "INTEGER"), ("speed_ts", "REAL"), ("verified", "INTEGER"),
+                     ("uptime_24h", "REAL"), ("checks_24h", "INTEGER"), ("alive_since", "REAL"),
+                     ("reliable", "INTEGER DEFAULT 0"), ("gw_ok", "INTEGER DEFAULT 0"), ("gw_fail", "INTEGER DEFAULT 0")):
         if col not in cols:
             con.execute(f"ALTER TABLE proxies ADD COLUMN {col} {typ}")
     con.execute("UPDATE proxies SET check_count = ok_count + fail_count WHERE check_count = 0 AND last_checked IS NOT NULL")
@@ -64,11 +75,16 @@ CON = init()
 def upsert_candidates(merged, verified_names):
     """merged: {(ip,port,proto): {'sources': set, 'cc': str|None}} -> returns number of new rows."""
     now = time.time()
-    new = 0
+    new = skipped = 0
     with _lock:
         cur = CON.cursor()
+        cur.execute("DELETE FROM dead_cache WHERE until < ?", (now,))
+        dead = set(cur.execute("SELECT ip, port FROM dead_cache").fetchall())
         cur.execute("BEGIN")
         for (ip, port, proto), rec in merged.items():
+            if (ip, port) in dead:
+                skipped += 1          # quarantined: proved dead recently, do not re-add from bulk dumps
+                continue
             srcs = sorted(rec["sources"])
             n = len(srcs)
             score = n + (3 if any(s in verified_names for s in srcs) else 0)
@@ -83,6 +99,7 @@ def upsert_candidates(merged, verified_names):
                                first_seen, last_seen, country_code) VALUES (?,?,?,?,?,?,?,?,?)""",
                             (ip, port, proto, json.dumps(srcs), n, score, now, now, rec["cc"]))
         CON.commit()
+    upsert_candidates.last_skipped = skipped
     return new
 
 
@@ -112,10 +129,42 @@ def candidates_for_check(limit=0, only_unchecked=False, recheck_alive_first=True
         return [tuple(r) for r in CON.execute(q)]
 
 
+def mark_tcp_dead(pairs):
+    """Pre-filter result: (ip, port) pairs whose port did not accept a TCP connection.
+    Every protocol row for that ip:port is marked dead without a full check."""
+    now = time.time()
+    with _lock:
+        CON.executemany("""UPDATE proxies SET last_checked=?, alive=0, latency_ms=NULL, exit_ip=NULL, anonymity=NULL,
+                           https_ok=NULL, error='tcp: port closed or filtered', fail_count=fail_count+1, check_count=check_count+1
+                           WHERE ip=? AND port=?""", [(now, ip, port) for ip, port in pairs])
+        CON.commit()
+
+
+def mark_proto_dead(cands):
+    """Stage-2 result: candidates whose port is open but does not speak the claimed proxy protocol."""
+    now = time.time()
+    with _lock:
+        CON.executemany("""UPDATE proxies SET last_checked=?, alive=0, latency_ms=NULL, exit_ip=NULL, anonymity=NULL, https_ok=NULL,
+                           error='not a proxy: no protocol handshake', fail_count=fail_count+1, check_count=check_count+1
+                           WHERE ip=? AND port=? AND protocol=?""", [(now, c[0], c[1], c[2]) for c in cands])
+        CON.commit()
+
+
 def save_check_results(rows):
     """rows: list of dicts with ip, port, protocol, alive, latency_ms, exit_ip, anonymity, https_ok, error"""
     now = time.time()
     with _lock:
+        # history: keep every result for proxies that were alive before or are alive now (dead->dead is noise)
+        was_alive = {}
+        keys = [(r["ip"], r["port"], r["protocol"]) for r in rows]
+        for i in range(0, len(keys), 400):
+            chunk = keys[i:i + 400]
+            q = " OR ".join(["(ip=? AND port=? AND protocol=?)"] * len(chunk))
+            for row in CON.execute(f"SELECT ip, port, protocol, alive FROM proxies WHERE {q}", [x for k in chunk for x in k]):
+                was_alive[(row[0], row[1], row[2])] = row[3]
+        CON.executemany("INSERT INTO checks (ip, port, protocol, ts, alive, latency_ms) VALUES (?,?,?,?,?,?)",
+                        [(r["ip"], r["port"], r["protocol"], now, int(r["alive"]), r.get("latency_ms")) for r in rows
+                         if r["alive"] or was_alive.get((r["ip"], r["port"], r["protocol"]))])
         CON.executemany("""UPDATE proxies SET last_checked=?, alive=?, latency_ms=?, exit_ip=?, anonymity=?, https_ok=?, error=?, judge=?, verified=?,
                            fail_count = CASE WHEN ? THEN 0 ELSE fail_count+1 END,
                            ok_count = ok_count + ?, check_count = check_count + 1
@@ -125,8 +174,59 @@ def save_check_results(rows):
         CON.commit()
 
 
-def prune_dead(max_fail=3):
+def update_reliability(window_h=24, min_checks=3, min_uptime=0.9, min_age_h=20, retention_days=7):
+    """Recompute 24h uptime / alive-since / reliable flag from the checks history."""
+    now = time.time()
+    since = now - window_h * 3600
     with _lock:
+        CON.execute("DELETE FROM checks WHERE ts < ?", (now - retention_days * 86400,))
+        CON.execute("UPDATE proxies SET uptime_24h=NULL, checks_24h=0, reliable=0")
+        CON.execute("""
+            WITH agg AS (
+                SELECT ip, port, protocol, COUNT(*) n, AVG(alive) up, MIN(ts) first_ts
+                FROM checks WHERE ts >= ? GROUP BY ip, port, protocol)
+            UPDATE proxies SET
+                uptime_24h = (SELECT up FROM agg WHERE agg.ip=proxies.ip AND agg.port=proxies.port AND agg.protocol=proxies.protocol),
+                checks_24h = COALESCE((SELECT n FROM agg WHERE agg.ip=proxies.ip AND agg.port=proxies.port AND agg.protocol=proxies.protocol), 0)
+            WHERE EXISTS (SELECT 1 FROM agg WHERE agg.ip=proxies.ip AND agg.port=proxies.port AND agg.protocol=proxies.protocol)""", (since,))
+        # alive_since: start of the current uninterrupted alive streak
+        CON.execute("UPDATE proxies SET alive_since=NULL WHERE alive=0")
+        CON.execute("""
+            UPDATE proxies SET alive_since = COALESCE((
+                SELECT MIN(c.ts) FROM checks c
+                WHERE c.ip=proxies.ip AND c.port=proxies.port AND c.protocol=proxies.protocol AND c.alive=1
+                  AND c.ts > COALESCE((SELECT MAX(d.ts) FROM checks d
+                                       WHERE d.ip=proxies.ip AND d.port=proxies.port AND d.protocol=proxies.protocol AND d.alive=0), 0)
+            ), alive_since, last_checked) WHERE alive=1""")
+        cur = CON.execute("""UPDATE proxies SET reliable=1
+                             WHERE alive=1 AND checks_24h >= ? AND uptime_24h >= ? AND alive_since <= ?""",
+                          (min_checks, min_uptime, now - min_age_h * 3600))
+        CON.commit()
+        return cur.rowcount
+
+
+def history(ip, port, protocol, limit=60):
+    with _lock:
+        rows = CON.execute("SELECT ts, alive, latency_ms FROM checks WHERE ip=? AND port=? AND protocol=? ORDER BY ts DESC LIMIT ?",
+                           (ip, port, protocol, limit)).fetchall()
+    return [dict(r) for r in reversed(rows)]
+
+
+def gateway_feedback(stats):
+    """stats: {(ip, port, protocol): (ok_delta, fail_delta)} -> accumulate into proxies."""
+    with _lock:
+        CON.executemany("UPDATE proxies SET gw_ok=gw_ok+?, gw_fail=gw_fail+? WHERE ip=? AND port=? AND protocol=?",
+                        [(ok, fail, ip, port, proto) for (ip, port, proto), (ok, fail) in stats.items() if ok or fail])
+        CON.commit()
+
+
+def prune_dead(max_fail=3, quarantine_days=3):
+    """Delete proxies dead for max_fail consecutive checks and quarantine their ip:port so the next fetch
+    does not re-add them from the bulk-dump lists (they come back automatically after quarantine_days)."""
+    until = time.time() + quarantine_days * 86400
+    with _lock:
+        CON.execute("""INSERT OR REPLACE INTO dead_cache (ip, port, until)
+                       SELECT DISTINCT ip, port, ? FROM proxies WHERE alive=0 AND fail_count>=?""", (until, max_fail))
         cur = CON.execute("DELETE FROM proxies WHERE alive=0 AND fail_count>=?", (max_fail,))
         CON.commit()
         return cur.rowcount
@@ -181,17 +281,23 @@ def stats():
         fast = c("SELECT COUNT(*) FROM proxies WHERE alive=1 AND latency_ms<1000").fetchone()[0]
         with_auth = c("SELECT COUNT(*) FROM proxies WHERE alive=1 AND username IS NOT NULL").fetchone()[0]
         unchecked = c("SELECT COUNT(*) FROM proxies WHERE last_checked IS NULL").fetchone()[0]
+        reliable = c("SELECT COUNT(*) FROM proxies WHERE reliable=1").fetchone()[0]
+        hist_rows = c("SELECT COUNT(*) FROM checks").fetchone()[0]
+        quarantined = c("SELECT COUNT(*) FROM dead_cache").fetchone()[0]
         src_ok = c("SELECT COUNT(*) FROM source_stats WHERE last_error IS NULL").fetchone()[0]
         src_total = c("SELECT COUNT(*) FROM source_stats").fetchone()[0]
     return {"total": total, "alive": alive, "checked": checked, "by_protocol": by_proto, "by_anonymity": by_anon,
             "https_ok": https_ok, "countries": countries, "median_latency": median, "runs": last_runs,
             "sources_ok": src_ok, "sources_total": src_total, "latency_hist": hist, "proto_https": proto_https,
-            "by_type": by_type, "fast": fast, "with_auth": with_auth, "unchecked": unchecked}
+            "by_type": by_type, "fast": fast, "with_auth": with_auth, "unchecked": unchecked, "reliable": reliable,
+            "history_rows": hist_rows, "quarantined": quarantined}
 
 
 def query_proxies(protocol=None, alive=None, anonymity=None, country=None, https_only=False, search=None,
-                  sort="latency_ms", order="asc", page=1, per_page=100, max_latency=None):
+                  sort="latency_ms", order="asc", page=1, per_page=100, max_latency=None, reliable_only=False):
     where, args = [], []
+    if reliable_only:
+        where.append("reliable=1")
     if protocol:
         where.append("protocol=?"); args.append(protocol)
     if alive is not None:
@@ -209,9 +315,10 @@ def query_proxies(protocol=None, alive=None, anonymity=None, country=None, https
     if search:
         where.append("(ip LIKE ? OR sources LIKE ? OR isp LIKE ? OR country LIKE ?)")
         args += [f"%{search}%"] * 4
-    sort = sort if sort in ("latency_ms", "last_checked", "score", "source_count", "ip", "port", "country", "protocol", "last_seen", "ok_count") else "latency_ms"
+    sort = sort if sort in ("latency_ms", "last_checked", "score", "source_count", "ip", "port", "country", "protocol", "last_seen", "ok_count",
+                            "uptime_24h", "alive_since", "gw_ok", "speed_kbps") else "latency_ms"
     order = "DESC" if order == "desc" else "ASC"
-    nulls = " NULLS LAST" if sort == "latency_ms" else ""
+    nulls = " NULLS LAST" if sort in ("latency_ms", "uptime_24h", "alive_since", "speed_kbps") else ""
     wsql = ("WHERE " + " AND ".join(where)) if where else ""
     with _lock:
         total = CON.execute(f"SELECT COUNT(*) FROM proxies {wsql}", args).fetchone()[0]
@@ -220,10 +327,12 @@ def query_proxies(protocol=None, alive=None, anonymity=None, country=None, https
     return total, [dict(r) for r in rows]
 
 
-def export_rows(protocol=None, alive_only=True, https_only=False, anonymity=None, max_latency=None):
+def export_rows(protocol=None, alive_only=True, https_only=False, anonymity=None, max_latency=None, reliable_only=False):
     where, args = [], []
     if alive_only:
         where.append("alive=1")
+    if reliable_only:
+        where.append("reliable=1")
     if protocol:
         where.append("protocol=?"); args.append(protocol)
     if https_only:
@@ -259,8 +368,10 @@ def clear_all():
         CON.commit()
 
 
-def random_alive(protocol=None, country=None, https_only=False, anonymity=None, max_latency=None, n=1):
+def random_alive(protocol=None, country=None, https_only=False, anonymity=None, max_latency=None, n=1, reliable_only=False):
     where, args = ["alive=1"], []
+    if reliable_only:
+        where.append("reliable=1")
     if protocol:
         where.append("protocol=?"); args.append(protocol)
     if country:
@@ -315,7 +426,7 @@ def save_speed(ip, port, protocol, kbps):
 
 def pool_for_gateway(cfg):
     return random_alive(cfg.get("protocol") or None, cfg.get("country") or None, bool(cfg.get("https_only")), None,
-                        int(cfg.get("max_latency") or 0) or None, 500)
+                        int(cfg.get("max_latency") or 0) or None, 800, bool(cfg.get("reliable_only")))
 
 
 def get_proxy(ip, port, protocol):

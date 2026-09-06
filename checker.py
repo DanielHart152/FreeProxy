@@ -2,6 +2,8 @@
 import asyncio
 import json
 import re
+import socket
+import struct
 import time
 
 import aiohttp
@@ -213,6 +215,169 @@ async def target_check(ip, port, protocol, url, username=None, password=None, ti
     except Exception as e:  # noqa
         res["error"] = (str(e) or type(e).__name__)[:100]
     return res
+
+
+EXHAUSTED = (10048, 10055, 10013, 24, 98, 99)   # WSAEADDRINUSE / WSAENOBUFS / EMFILE / EADDRINUSE / EADDRNOTAVAIL
+
+
+def abort_close(w):
+    """Close with SO_LINGER=0 -> RST instead of FIN, so the socket does not sit in TIME_WAIT for 2 minutes.
+    Windows has only 16k ephemeral ports; without this, mass probing starves every later connection."""
+    try:
+        sock = w.get_extra_info("socket")
+        if sock is not None:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    except Exception:
+        pass
+    try:
+        w.close()
+    except Exception:
+        pass
+
+
+async def connect_retry(ip, port, timeout, attempts=4):
+    """open_connection that waits and retries when the OS is out of ports instead of reporting the host closed."""
+    for i in range(attempts):
+        try:
+            return await asyncio.wait_for(asyncio.open_connection(ip, port), timeout)
+        except OSError as e:
+            if getattr(e, "errno", None) in EXHAUSTED or getattr(e, "winerror", None) in EXHAUSTED:
+                await asyncio.sleep(1.5 * (i + 1))
+                continue
+            raise
+    raise OSError("port exhaustion")
+
+
+async def tcp_prefilter(pairs, concurrency=1500, timeout=2.5, progress=None, stop_event=None, on_batch=None, batch=5000):
+    """Very cheap first pass: can we open a TCP connection to ip:port at all?
+    pairs: iterable of (ip, port). Returns (open_pairs, closed_count). on_batch(closed_pairs) is called as results accumulate."""
+    queue = asyncio.Queue()
+    for p in pairs:
+        queue.put_nowait(p)
+    total = queue.qsize()
+    open_pairs, closed, done = [], [], 0
+    lock = asyncio.Lock()
+
+    async def worker():
+        nonlocal done
+        while True:
+            if stop_event and stop_event.is_set():
+                return
+            try:
+                ip, port = queue.get_nowait()
+            except asyncio.QueueEmpty:
+                return
+            ok = False
+            try:
+                _, w = await connect_retry(ip, port, timeout)
+                ok = True
+                abort_close(w)
+            except Exception:
+                pass
+            async with lock:
+                done += 1
+                (open_pairs if ok else closed).append((ip, port))
+                if len(closed) >= batch and on_batch:
+                    flushed, closed[:] = list(closed), []
+                    on_batch(flushed)
+                if progress and (done % 500 == 0 or done == total):
+                    progress(done, total, len(open_pairs))
+
+    await asyncio.gather(*(worker() for _ in range(min(concurrency, max(total, 1)))))
+    if closed and on_batch:
+        on_batch(list(closed))
+    if progress:
+        progress(done, total, len(open_pairs))
+    return open_pairs, done - len(open_pairs)
+
+
+# ---------- stage 2: raw protocol handshake (no aiohttp, one round trip) ----------
+_S4_REQ = b"\x04\x01" + (80).to_bytes(2, "big") + bytes([1, 1, 1, 1]) + b"\x00"          # SOCKS4 CONNECT 1.1.1.1:80
+_S5_HELLO = b"\x05\x01\x00"                                                             # SOCKS5 hello, no-auth
+_HTTP_REQ = (b"GET http://www.msftconnecttest.com/connecttest.txt HTTP/1.1\r\nHost: www.msftconnecttest.com\r\n"
+             b"User-Agent: " + UA.encode() + b"\r\nConnection: close\r\n\r\n")
+
+
+async def proto_probe(ip, port, protocol, timeout=5.0):
+    """Does ip:port speak the claimed proxy protocol? HTTP proxies must also relay a known page verbatim."""
+    try:
+        r, w = await connect_retry(ip, port, timeout)
+    except Exception:
+        return False
+    try:
+        if protocol == "socks5":
+            w.write(_S5_HELLO)
+            await w.drain()
+            resp = await asyncio.wait_for(r.readexactly(2), timeout)
+            return resp[0] == 5 and resp[1] == 0
+        if protocol == "socks4":
+            w.write(_S4_REQ)
+            await w.drain()
+            resp = await asyncio.wait_for(r.readexactly(8), timeout)
+            return resp[1] == 0x5A
+        # HTTP proxies: CONNECT tunnel to the verify host (what the checker and gateway use), then GET through it
+        w.write(b"CONNECT www.msftconnecttest.com:80 HTTP/1.1\r\nHost: www.msftconnecttest.com:80\r\n\r\n")
+        await w.drain()
+        head = b""
+        while b"\r\n\r\n" not in head and len(head) < 2048:
+            chunk = await asyncio.wait_for(r.read(512), timeout)
+            if not chunk:
+                return False
+            head += chunk
+        if not head.startswith(b"HTTP/1.") or b" 200" not in head.split(b"\r\n")[0]:
+            return False
+        w.write(b"GET /connecttest.txt HTTP/1.1\r\nHost: www.msftconnecttest.com\r\nUser-Agent: " + UA.encode() + b"\r\nConnection: close\r\n\r\n")
+        await w.drain()
+        data = b""
+        while len(data) < 4096:
+            chunk = await asyncio.wait_for(r.read(1024), timeout)
+            if not chunk:
+                break
+            data += chunk
+            if b"Microsoft Connect Test" in data:
+                break
+        return data.startswith(b"HTTP/1.") and b" 200" in data[:32] and b"Microsoft Connect Test" in data
+    except Exception:
+        return False
+    finally:
+        abort_close(w)
+
+
+async def proto_prefilter(cands, concurrency=800, timeout=5.0, progress=None, stop_event=None, on_batch=None, batch=2000):
+    """cands: iterable of candidate tuples (ip, port, protocol, ...). Returns (passing_cands, failed_count).
+    on_batch(failed_cands) called as failures accumulate."""
+    queue = asyncio.Queue()
+    for c in cands:
+        queue.put_nowait(c)
+    total = queue.qsize()
+    passing, failed, done = [], [], 0
+    lock = asyncio.Lock()
+
+    async def worker():
+        nonlocal done
+        while True:
+            if stop_event and stop_event.is_set():
+                return
+            try:
+                c = queue.get_nowait()
+            except asyncio.QueueEmpty:
+                return
+            ok = await proto_probe(c[0], c[1], c[2], timeout)
+            async with lock:
+                done += 1
+                (passing if ok else failed).append(c)
+                if len(failed) >= batch and on_batch:
+                    flushed, failed[:] = list(failed), []
+                    on_batch(flushed)
+                if progress and (done % 250 == 0 or done == total):
+                    progress(done, total, len(passing))
+
+    await asyncio.gather(*(worker() for _ in range(min(concurrency, max(total, 1)))))
+    if failed and on_batch:
+        on_batch(list(failed))
+    if progress:
+        progress(done, total, len(passing))
+    return passing, done - len(passing)
 
 
 async def check_many(candidates, judges, own_ip, concurrency=400, timeout=8, https_check=True,
