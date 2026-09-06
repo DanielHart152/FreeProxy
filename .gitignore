@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+proxies.db
+proxies.db-shm
+proxies.db-wal
+settings.json
+server.log
+*.log

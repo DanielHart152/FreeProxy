@@ -1,0 +1,450 @@
+"""Free Proxy Automator - FastAPI backend + job runner + scheduler."""
+import asyncio
+import csv
+import io
+import json
+import time
+from collections import deque
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+import db
+from checker import check_many, check_one, get_own_ip, probe_judges
+from fetcher import fetch_all
+from geo import geolocate
+from private import fetch_webshare
+from sources import SOURCES, parse_text_auth, norm_proto
+
+ROOT = Path(__file__).parent
+SETTINGS_PATH = ROOT / "settings.json"
+DEFAULT_SETTINGS = {
+    "concurrency": 400, "timeout": 8, "https_check": True, "geo": True, "max_check": 40000,
+    "prune_after_fails": 3, "auto_enabled": False, "auto_interval_min": 30, "fetch_timeout": 30,
+    "disabled_sources": [], "webshare_api_key": "",
+}
+VERIFIED_PREFIXES = ("ProxyScrape", "Geonode", "Proxifly", "monosans", "jetkai", "iplocate", "roosterkid", "ShiftyTR",
+                     "spys.me", "free-proxy-list.net", "sslproxies", "us-proxy", "socks-proxy", "advanced.name", "DataBay",
+                     "dinoz0rg", "elliottophellia", "Skillter", "sunny9577", "vakhov", "zloi-user", "proxyscrape mirror",
+                     "proxifly mirror", "TheSpeedX", "hookzof", "clarketm", "prxchk", "rdavydov", "im-razvan", "Zaeem20",
+                     "opsxcq", "OpenProxyList", "ProxySpace", "KangProxy", "ObcbO", "gitrecon1455", "Vann-Dev")
+VERIFIED_NAMES = {s["name"] for s in SOURCES if s["name"].startswith(VERIFIED_PREFIXES)}
+
+
+def load_settings():
+    s = dict(DEFAULT_SETTINGS)
+    if SETTINGS_PATH.exists():
+        try:
+            s.update(json.loads(SETTINGS_PATH.read_text()))
+        except Exception:
+            pass
+    return s
+
+
+def save_settings(s):
+    SETTINGS_PATH.write_text(json.dumps(s, indent=2))
+
+
+SETTINGS = load_settings()
+app = FastAPI(title="Free Proxy Automator")
+
+
+class Job:
+    def __init__(self):
+        self.task = None
+        self.stop_event = asyncio.Event()
+        self.state = {"running": False, "kind": None, "phase": "idle", "done": 0, "total": 0, "alive": 0,
+                      "started": None, "message": "", "own_ip": None, "judges": [], "next_auto": None}
+        self.log = deque(maxlen=400)
+
+    def logline(self, msg):
+        self.log.append({"t": time.time(), "msg": msg})
+
+    def set(self, **kw):
+        self.state.update(kw)
+
+
+JOB = Job()
+
+
+async def step_fetch():
+    started = time.time()
+    JOB.set(phase="fetching", done=0, total=len(enabled_sources()), alive=0, message="Fetching sources…")
+    srcs = enabled_sources()
+
+    def prog(done, total, name, count, err):
+        JOB.set(done=done, total=total, message=f"{name}: {'ERR ' + err if err else str(count) + ' proxies'}")
+
+    results, merged = await fetch_all(srcs, concurrency=25, timeout=SETTINGS["fetch_timeout"], progress=prog)
+    db.save_source_stats(results)
+    JOB.set(message=f"Merging {len(merged):,} unique candidates into database…")
+    new = await asyncio.to_thread(db.upsert_candidates, merged, VERIFIED_NAMES)
+    ok = sum(1 for r in results if not r["error"])
+    JOB.logline(f"Fetch: {ok}/{len(results)} sources OK, {len(merged):,} unique candidates, {new:,} new "
+                f"({time.time() - started:.0f}s)")
+    # account-based providers (authenticated proxies)
+    key = (SETTINGS.get("webshare_api_key") or "").strip()
+    if key:
+        JOB.set(message="Fetching Webshare account proxies…")
+        entries, err = await fetch_webshare(key, SETTINGS["fetch_timeout"])
+        db.save_source_stats([{"id": "webshare", "name": "Webshare (account)", "url": "https://proxy.webshare.io/api/v2/proxy/list/",
+                               "group": "account", "protocol": "mixed", "count": len(entries) // 2, "error": err, "ms": 0}])
+        if err:
+            JOB.logline(f"Webshare: {err}")
+        else:
+            n = await asyncio.to_thread(db.add_private, entries, "Webshare (account)")
+            JOB.logline(f"Webshare: {n // 2} authenticated proxies (HTTP + SOCKS5) from your account")
+    return len(merged), new
+
+
+async def step_check():
+    started = time.time()
+    JOB.set(phase="preparing", message="Detecting own IP and judges…")
+    own_ip = await get_own_ip()
+    judges = await probe_judges()
+    JOB.set(own_ip=own_ip, judges=[j["url"] for j in judges])
+    if not judges:
+        JOB.logline("No proxy judge reachable - cannot check proxies")
+        return 0, 0
+    cands = await asyncio.to_thread(db.candidates_for_check, SETTINGS["max_check"])
+    JOB.set(phase="checking", done=0, total=len(cands), alive=0,
+            message=f"Checking {len(cands):,} proxies with {len(judges)} judges (own IP {own_ip})")
+    JOB.logline(f"Check started: {len(cands):,} candidates, concurrency {SETTINGS['concurrency']}, timeout {SETTINGS['timeout']}s")
+
+    def prog(done, total, alive):
+        JOB.set(done=done, total=total, alive=alive,
+                message=f"Checked {done:,}/{total:,} — {alive:,} alive")
+
+    def flush(batch):
+        db.save_check_results(batch)
+
+    done, alive = await check_many(cands, judges, own_ip, concurrency=SETTINGS["concurrency"], timeout=SETTINGS["timeout"],
+                                   https_check=SETTINGS["https_check"], progress=prog, stop_event=JOB.stop_event, flush=flush)
+    JOB.logline(f"Check finished: {done:,} checked, {alive:,} alive ({time.time() - started:.0f}s)")
+    if SETTINGS["geo"] and not JOB.stop_event.is_set():
+        ips = await asyncio.to_thread(db.alive_ips_missing_geo)
+        if ips:
+            JOB.set(phase="geolocating", done=0, total=len(ips), message=f"Geolocating {len(ips):,} alive IPs…")
+            await geolocate(ips, db.apply_geo, progress=lambda d, t: JOB.set(done=d, total=t), stop_event=JOB.stop_event)
+            JOB.logline(f"Geolocated {len(ips):,} IPs")
+    pruned = db.prune_dead(SETTINGS["prune_after_fails"])
+    if pruned:
+        JOB.logline(f"Pruned {pruned:,} proxies dead for {SETTINGS['prune_after_fails']}+ consecutive checks")
+    return done, alive
+
+
+async def run_pipeline(kind):
+    started = time.time()
+    JOB.stop_event.clear()
+    JOB.set(running=True, kind=kind, started=started, done=0, total=0, alive=0)
+    fetched = new = checked = alive = 0
+    try:
+        if kind in ("fetch", "full"):
+            fetched, new = await step_fetch()
+        if kind in ("check", "full") and not JOB.stop_event.is_set():
+            checked, alive = await step_check()
+        note = "stopped by user" if JOB.stop_event.is_set() else ""
+        db.record_run(kind, started, fetched, new, checked, alive, note)
+        JOB.set(phase="idle", message=f"Done ({kind}) in {time.time() - started:.0f}s" + (" — stopped" if note else ""))
+    except asyncio.CancelledError:
+        db.record_run(kind, started, fetched, new, checked, alive, "cancelled")
+        JOB.set(phase="idle", message="Cancelled")
+        JOB.logline("Job cancelled")
+    except Exception as e:  # noqa
+        db.record_run(kind, started, fetched, new, checked, alive, f"error: {type(e).__name__}: {str(e)[:150]}")
+        JOB.set(phase="idle", message=f"Error: {e}")
+        JOB.logline(f"Job error: {type(e).__name__}: {e}")
+    finally:
+        JOB.set(running=False, kind=None)
+
+
+def enabled_sources():
+    dis = set(SETTINGS.get("disabled_sources", []))
+    return [s for s in SOURCES if s["id"] not in dis]
+
+
+def start_job(kind):
+    if JOB.task and not JOB.task.done():
+        raise HTTPException(409, "A job is already running")
+    JOB.task = asyncio.create_task(run_pipeline(kind))
+
+
+async def scheduler():
+    while True:
+        await asyncio.sleep(15)
+        if not SETTINGS.get("auto_enabled"):
+            JOB.set(next_auto=None)
+            continue
+        interval = max(5, int(SETTINGS.get("auto_interval_min", 30))) * 60
+        last = LAST_AUTO["t"]
+        nxt = last + interval
+        JOB.set(next_auto=nxt)
+        if time.time() >= nxt and not (JOB.task and not JOB.task.done()):
+            LAST_AUTO["t"] = time.time()
+            JOB.logline("Scheduler: starting automatic full run")
+            start_job("full")
+
+
+LAST_AUTO = {"t": time.time()}
+
+
+@app.on_event("startup")
+async def _startup():
+    asyncio.create_task(scheduler())
+
+
+def proxy_auth(r):
+    return f"{r['username']}:{r['password'] or ''}@" if r.get("username") else ""
+
+
+# ---------------- API ----------------
+
+@app.get("/")
+def index():
+    return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/state")
+def api_state():
+    safe = dict(SETTINGS)
+    k = safe.get("webshare_api_key") or ""
+    safe["webshare_api_key_set"] = bool(k)
+    safe["webshare_api_key"] = (k[:4] + "…" + k[-4:]) if len(k) > 8 else ("set" if k else "")
+    return {"job": JOB.state, "stats": db.stats(), "settings": safe, "log": list(JOB.log)[-60:],
+            "sources_configured": len(SOURCES), "sources_enabled": len(enabled_sources())}
+
+
+class RunReq(BaseModel):
+    kind: str = "full"
+
+
+@app.post("/api/run")
+async def api_run(req: RunReq):
+    if req.kind not in ("fetch", "check", "full"):
+        raise HTTPException(400, "kind must be fetch|check|full")
+    start_job(req.kind)
+    LAST_AUTO["t"] = time.time()
+    return {"ok": True}
+
+
+@app.post("/api/stop")
+async def api_stop():
+    JOB.stop_event.set()
+    JOB.set(message="Stopping…")
+    return {"ok": True}
+
+
+@app.get("/api/proxies")
+def api_proxies(protocol: str = None, alive: str = "1", anonymity: str = None, country: str = None,
+                https: int = 0, search: str = None, sort: str = "latency_ms", order: str = "asc",
+                page: int = 1, per_page: int = Query(100, le=1000), max_latency: int = None):
+    alive_v = None if alive in ("", "all", None) else (alive == "1")
+    total, rows = db.query_proxies(protocol or None, alive_v, anonymity or None, country or None, bool(https),
+                                   search or None, sort, order, page, per_page, max_latency)
+    for r in rows:
+        r["sources"] = json.loads(r["sources"])
+        r["uptime_pct"] = round(100 * r["ok_count"] / r["check_count"], 1) if r.get("check_count") else None
+    return {"total": total, "rows": rows, "page": page, "per_page": per_page}
+
+
+@app.get("/api/sources")
+def api_sources():
+    stats = {r["id"]: r for r in db.source_rows()}
+    contrib = db.source_alive_contrib()
+    dis = set(SETTINGS.get("disabled_sources", []))
+    out = []
+    if "webshare" in stats:
+        st = stats["webshare"]
+        out.append({"id": "webshare", "name": "Webshare (account)", "url": "https://dashboard.webshare.io/proxy/list", "group": "account",
+                    "protocol": "mixed", "parser": "api", "enabled": bool(SETTINGS.get("webshare_api_key")), "last_count": st.get("last_count"),
+                    "last_error": st.get("last_error"), "last_ms": st.get("last_ms"), "last_fetch": st.get("last_fetch"),
+                    "ok_runs": st.get("ok_runs", 0), "fail_runs": st.get("fail_runs", 0), "alive_contrib": contrib.get("Webshare (account)", 0),
+                    "verified": True})
+    for s in SOURCES:
+        st = stats.get(s["id"], {})
+        out.append({**s, "enabled": s["id"] not in dis, "last_count": st.get("last_count"), "last_error": st.get("last_error"),
+                    "last_ms": st.get("last_ms"), "last_fetch": st.get("last_fetch"), "ok_runs": st.get("ok_runs", 0),
+                    "fail_runs": st.get("fail_runs", 0), "alive_contrib": contrib.get(s["name"], 0),
+                    "verified": s["name"] in VERIFIED_NAMES})
+    return out
+
+
+class ToggleReq(BaseModel):
+    id: str
+    enabled: bool
+
+
+@app.post("/api/sources/toggle")
+def api_toggle(req: ToggleReq):
+    dis = set(SETTINGS.get("disabled_sources", []))
+    (dis.discard if req.enabled else dis.add)(req.id)
+    SETTINGS["disabled_sources"] = sorted(dis)
+    save_settings(SETTINGS)
+    return {"ok": True}
+
+
+class BulkToggleReq(BaseModel):
+    group: str = None
+    enabled: bool = True
+
+
+@app.post("/api/sources/toggle_group")
+def api_toggle_group(req: BulkToggleReq):
+    dis = set(SETTINGS.get("disabled_sources", []))
+    for s in SOURCES:
+        if req.group in (None, "", "all") or s["group"] == req.group:
+            (dis.discard if req.enabled else dis.add)(s["id"])
+    SETTINGS["disabled_sources"] = sorted(dis)
+    save_settings(SETTINGS)
+    return {"ok": True}
+
+
+@app.post("/api/settings")
+def api_settings(body: dict):
+    for k, v in body.items():
+        if k in DEFAULT_SETTINGS and k != "disabled_sources":
+            SETTINGS[k] = type(DEFAULT_SETTINGS[k])(v) if not isinstance(DEFAULT_SETTINGS[k], bool) else bool(v)
+    SETTINGS["concurrency"] = max(10, min(2000, SETTINGS["concurrency"]))
+    SETTINGS["timeout"] = max(2, min(60, SETTINGS["timeout"]))
+    save_settings(SETTINGS)
+    return SETTINGS
+
+
+@app.get("/api/export")
+def api_export(format: str = "txt", protocol: str = None, https: int = 0, anonymity: str = None,
+               max_latency: int = None, alive: int = 1, scheme: int = 1):
+    rows = db.export_rows(protocol or None, bool(alive), bool(https), anonymity or None, max_latency)
+    name = f"proxies_{protocol or 'all'}"
+    if format == "json":
+        for r in rows:
+            r["sources"] = json.loads(r["sources"])
+        return Response(json.dumps(rows, indent=1), media_type="application/json",
+                        headers={"Content-Disposition": f"attachment; filename={name}.json"})
+    if format == "csv":
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["protocol", "ip", "port", "latency_ms", "anonymity", "https_ok", "country_code", "country", "city", "isp", "asn",
+                    "hosting", "mobile", "timezone", "exit_ip", "first_seen", "last_seen", "last_checked", "check_count", "ok_count",
+                    "uptime_pct", "source_count", "sources"])
+        for r in rows:
+            up = round(100 * r["ok_count"] / r["check_count"], 1) if r.get("check_count") else ""
+            w.writerow([r["protocol"], r["ip"], r["port"], r["latency_ms"], r["anonymity"], r["https_ok"], r["country_code"],
+                        r["country"], r["city"], r["isp"], r.get("asn"), r.get("hosting"), r.get("mobile"), r.get("timezone"),
+                        r["exit_ip"], r["first_seen"], r["last_seen"], r["last_checked"], r.get("check_count"), r["ok_count"], up,
+                        r["source_count"], "|".join(json.loads(r["sources"]))])
+        return Response(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": f"attachment; filename={name}.csv"})
+    lines = [(f"{r['protocol']}://" if scheme else "") + proxy_auth(r) + f"{r['ip']}:{r['port']}" for r in rows]
+    return PlainTextResponse("\n".join(lines), headers={"Content-Disposition": f"attachment; filename={name}.txt"})
+
+
+class TestReq(BaseModel):
+    ip: str
+    port: int
+    protocol: str = "http"
+
+
+@app.post("/api/test_one")
+async def api_test_one(req: TestReq):
+    if req.protocol not in ("http", "socks4", "socks5"):
+        raise HTTPException(400, "bad protocol")
+    judges = JOB.state.get("judges")
+    own_ip = JOB.state.get("own_ip")
+    if not judges:
+        own_ip = await get_own_ip()
+        jl = await probe_judges()
+        JOB.set(own_ip=own_ip, judges=[j["url"] for j in jl])
+        judges_full = jl
+    else:
+        from checker import JUDGES
+        judges_full = [j for j in JUDGES if j["url"] in judges]
+    if not judges_full:
+        raise HTTPException(503, "no judge reachable")
+    stored = db.get_proxy(req.ip, req.port, req.protocol) or {}
+    r = await check_one(req.ip, req.port, req.protocol, judges_full, own_ip, SETTINGS["timeout"], SETTINGS["https_check"], 0,
+                        stored.get("username"), stored.get("password"))
+    db.save_check_results([r])
+    return r
+
+
+@app.get("/api/random")
+def api_random(protocol: str = None, country: str = None, https: int = 0, anonymity: str = None,
+               max_latency: int = None, n: int = Query(1, le=100), format: str = "json"):
+    """Random live proxy - handy for scripts: curl 'http://127.0.0.1:8765/api/random?protocol=socks5&format=txt'"""
+    rows = db.random_alive(protocol or None, country or None, bool(https), anonymity or None, max_latency, n)
+    if format == "txt":
+        return PlainTextResponse("\n".join(f"{r['protocol']}://{proxy_auth(r)}{r['ip']}:{r['port']}" for r in rows))
+    for r in rows:
+        r["sources"] = json.loads(r["sources"])
+    return rows
+
+
+@app.get("/api/proxy")
+def api_proxy(ip: str, port: int, protocol: str):
+    r = db.get_proxy(ip, port, protocol)
+    if not r:
+        raise HTTPException(404, "not found")
+    r["sources"] = json.loads(r["sources"])
+    r["uptime_pct"] = round(100 * r["ok_count"] / r["check_count"], 1) if r.get("check_count") else None
+    return r
+
+
+class CustomReq(BaseModel):
+    text: str
+    protocol: str = "auto"   # http | socks4 | socks5 | auto (use scheme prefix, default http)
+    save: bool = True
+
+
+@app.post("/api/check_custom")
+async def api_check_custom(req: CustomReq):
+    """Paste any list (ip:port, protocol://ip:port, one per line) and test it right now (max 2000)."""
+    entries = []
+    seen = set()
+    for ip, port, proto, user, pw in parse_text_auth(req.text):
+        p = req.protocol if req.protocol in ("http", "socks4", "socks5") else norm_proto(proto, "http")
+        key = (ip, port, p)
+        if key not in seen:
+            seen.add(key); entries.append((ip, port, p, user, pw))
+    entries = entries[:2000]
+    if not entries:
+        raise HTTPException(400, "no ip:port entries found")
+    own_ip = JOB.state.get("own_ip") or await get_own_ip()
+    judges = await probe_judges()
+    if not judges:
+        raise HTTPException(503, "no judge reachable")
+    JOB.set(own_ip=own_ip, judges=[j["url"] for j in judges])
+    if req.save:
+        db.add_custom(entries)
+    results = []
+    await check_many(entries, judges, own_ip, concurrency=min(SETTINGS["concurrency"], 300), timeout=SETTINGS["timeout"],
+                     https_check=SETTINGS["https_check"], flush=lambda b: results.extend(b), flush_every=50)
+    if req.save:
+        db.save_check_results(results)
+    creds = {(e[0], e[1], e[2]): (e[3], e[4]) for e in entries}
+    for r in results:
+        r["username"], r["password"] = creds.get((r["ip"], r["port"], r["protocol"]), (None, None))
+    results.sort(key=lambda r: (not r["alive"], r["latency_ms"] or 1e9))
+    return {"total": len(results), "alive": sum(r["alive"] for r in results), "results": results}
+
+
+@app.post("/api/prune")
+def api_prune():
+    return {"pruned": db.prune_dead(SETTINGS["prune_after_fails"])}
+
+
+@app.post("/api/clear")
+def api_clear():
+    if JOB.task and not JOB.task.done():
+        raise HTTPException(409, "stop the running job first")
+    db.clear_all()
+    return {"ok": True}
+
+
+app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("app:app", host="127.0.0.1", port=8765, reload=False)

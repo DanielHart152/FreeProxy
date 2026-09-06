@@ -1,0 +1,77 @@
+# Free Proxy Automator
+
+Local web app that pulls free proxies from **every fetchable public source** (APIs, HTML list sites, GitHub raw lists),
+deduplicates them, tests each one for liveness / latency / anonymity / HTTPS support, geolocates the live ones,
+and shows everything in a dashboard with filters and TXT / JSON / CSV export. Can re-run itself on a schedule.
+
+## Run
+
+```
+run.bat
+```
+or manually:
+```
+pip install -r requirements.txt
+python app.py
+```
+Then open http://127.0.0.1:8765
+
+## How it works
+
+| Step | What happens |
+|---|---|
+| Fetch | All enabled sources in `sources.py` are downloaded concurrently (≈20 s for 180+ sources). Each has a parser: plain text, JSON, the free-proxy-list.net table, base64-obfuscated sites (advanced.name, proxy-list.org, free-proxy.cz), or a loose HTML scanner. Results are merged by `(ip, port, protocol)` and stored in SQLite with the list of sources that mention them. |
+| Check | Candidates are ordered (currently alive first, then by how many sources and whether any is a live-checked list) and tested through a proxy judge (`azenv.net` and friends, probed at start). Each test records latency, exit IP, anonymity (elite / anonymous / transparent, by comparing against your real IP and looking for `Via` / `X-Forwarded-For` headers), and optionally whether HTTPS `CONNECT` works. |
+| Geolocate | Alive IPs are batch-resolved via ip-api.com (country, city, ISP), rate-limited to the free tier. |
+| Prune | Proxies that fail N consecutive checks are deleted so the database does not grow forever. |
+| Schedule | "Auto-run every N min" repeats Fetch + Check unattended. |
+
+## Files
+
+- `app.py` – FastAPI backend, job runner, scheduler, REST API
+- `sources.py` – source registry (~180 URLs) and parsers
+- `fetcher.py` – concurrent downloader / merger
+- `checker.py` – proxy tester (aiohttp + aiohttp-socks)
+- `geo.py` – ip-api.com batch geolocation
+- `db.py` – SQLite schema and queries (`proxies.db`)
+- `static/index.html` – the dashboard
+- `settings.json` – persisted settings (created on first change)
+- `free_proxy_providers.md` – research notes: every provider found, including ones that cannot be scraped (JS-only pages, Cloudflare, paid trials)
+
+## API
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/state` | job status, stats, settings, recent log |
+| `POST /api/run {"kind":"fetch"|"check"|"full"}` | start a job |
+| `POST /api/stop` | stop the running job |
+| `GET /api/proxies?alive=1&protocol=socks5&anonymity=elite&https=1&country=US&max_latency=2000&sort=latency_ms&page=1` | query |
+| `GET /api/export?format=txt|json|csv&protocol=&https=1&anonymity=&max_latency=` | download (txt lines are `protocol://ip:port`) |
+| `GET /api/sources` · `POST /api/sources/toggle` · `POST /api/sources/toggle_group` | source health and enable/disable |
+| `POST /api/settings` | concurrency, timeout, max_check, https_check, geo, auto-run |
+| `POST /api/test_one {"ip","port","protocol"}` | re-test one proxy |
+| `GET /api/proxy?ip=&port=&protocol=` | every stored property of one proxy |
+| `GET /api/random?protocol=socks5&country=US&https=1&max_latency=2000&n=5&format=txt` | random live proxies for scripts |
+| `POST /api/check_custom {"text":"<one proxy per line>","protocol":"auto","save":true}` | test your own pasted list right now |
+
+## Proxy properties
+
+Each proxy row stores: protocol, ip, port · latency_ms · anonymity (elite / anonymous / transparent) · https_ok (CONNECT tunnel works) ·
+exit_ip (the IP the target sees, can differ from the proxy IP) · country_code, country, city, isp, asn, timezone ·
+hosting (1 = datacenter, 0 = residential) and mobile flags · sources (every list that mentioned it) and source_count · score (check priority) ·
+first_seen, last_seen (last time a source still listed it), last_checked · check_count, ok_count, uptime % and consecutive fail_count ·
+last error and the judge used. Click ⓘ on any row to see all of them; CSV/JSON export includes them.
+
+## Tools tab
+
+- **Test your own list** – paste `ip:port` or `socks5://ip:port` lines and get live results immediately (optionally saved to the DB).
+- **Random live proxy** – pick N proxies by protocol / country / HTTPS / latency, with the equivalent API URL for scripts.
+- **Copy** – click any proxy address to copy `protocol://ip:port`; the ⧉ button copies bare `ip:port`; "Copy visible" copies the whole page; the detail dialog copies the full JSON.
+
+## Notes
+
+- Bulk-dump repos (Tsprnay, SevenworksDev, MuRongPIG, ErcinDedeoglu…) contribute 400k+ mostly dead entries. They stay enabled, but
+  the *Max proxies to check per run* setting (default 40 000) plus prioritisation means each run tests the most promising
+  candidates first. Set it to 0 to test everything (roughly an hour per full pass at concurrency 400).
+- Adding a source is one line in `sources.py`. Sources that fail show their error on the Sources tab.
+- Public proxies are run by strangers: never send credentials or personal data through them.
