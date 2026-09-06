@@ -1,365 +1,570 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Free Proxy Automator</title>
 <style>
-:root{--bg:#0f1318;--panel:#171c23;--panel2:#1d232c;--border:#2a323d;--text:#e6e9ee;--muted:#8b95a3;--accent:#4f9cf9;--ok:#3ecf8e;--warn:#f5b74a;--bad:#f0625d;--purple:#a78bfa}
+:root{
+  --bg:#f6f6f4;--surface:#ffffff;--surface-2:#f0efec;--surface-3:#e6e5e1;--border:#dddcd7;--border-strong:#c9c8c2;
+  --text:#0b0b0b;--text-2:#52514e;--text-3:#8a8985;--accent:#2a78d6;--accent-ink:#ffffff;--accent-soft:#e3eefb;
+  --good:#008300;--good-soft:#e2f3e2;--warn:#c98500;--warn-soft:#fbf1d9;--bad:#e34948;--bad-soft:#fde5e5;
+  --s1:#2a78d6;--s2:#eb6834;--s3:#1baf7a;--seq:#2a78d6;
+  --shadow:0 1px 2px rgba(0,0,0,.06),0 4px 16px rgba(0,0,0,.06);--radius:10px;
+}
+:root[data-theme="dark"]{
+  --bg:#111110;--surface:#1a1a19;--surface-2:#222221;--surface-3:#2b2b29;--border:#2e2e2c;--border-strong:#3d3d3a;
+  --text:#ffffff;--text-2:#c3c2b7;--text-3:#8d8c84;--accent:#3987e5;--accent-ink:#ffffff;--accent-soft:#1c2f47;
+  --good:#3ecf8e;--good-soft:#173328;--warn:#e0a63a;--warn-soft:#3a2f14;--bad:#e66767;--bad-soft:#3d1f1f;
+  --s1:#3987e5;--s2:#d95926;--s3:#199e70;--seq:#3987e5;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 6px 20px rgba(0,0,0,.35);
+}
 *{box-sizing:border-box}
-body{margin:0;font:14px/1.45 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+html,body{height:100%}
+body{margin:0;font:13.5px/1.45 -apple-system,"Segoe UI",Inter,Roboto,system-ui,sans-serif;background:var(--bg);color:var(--text);display:flex}
 a{color:var(--accent);text-decoration:none}
-header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;padding:12px 18px;border-bottom:1px solid var(--border);background:var(--panel);position:sticky;top:0;z-index:5}
-header h1{font-size:17px;margin:0 12px 0 0;font-weight:600}
-.pill{padding:3px 10px;border-radius:999px;font-size:12px;border:1px solid var(--border);background:var(--panel2);color:var(--muted)}
-.pill.run{border-color:var(--accent);color:var(--accent)}
-.btn{background:var(--panel2);border:1px solid var(--border);color:var(--text);padding:7px 13px;border-radius:7px;cursor:pointer;font-size:13px}
-.btn:hover{border-color:var(--accent)}
-.btn.primary{background:var(--accent);border-color:var(--accent);color:#04101f;font-weight:600}
-.btn.danger{border-color:var(--bad);color:var(--bad)}
-.btn.small{padding:3px 8px;font-size:12px}
+button{font:inherit}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:var(--border-strong);border-radius:6px;border:2px solid var(--bg)}
+
+/* ---------- sidebar ---------- */
+.side{width:232px;flex:none;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
+.brand{display:flex;align-items:center;gap:10px;padding:18px 18px 14px}
+.mark{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,var(--s1),var(--s3));display:grid;place-items:center;color:#fff;font-weight:800;font-size:14px}
+.brand b{font-size:14.5px;display:block;line-height:1.1}.brand small{color:var(--text-3);font-size:11px}
+.nav{padding:6px 10px;display:flex;flex-direction:column;gap:2px}
+.nav a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;color:var(--text-2);font-weight:500;cursor:pointer}
+.nav a:hover{background:var(--surface-2);color:var(--text)}
+.nav a.active{background:var(--accent-soft);color:var(--accent)}
+.nav a .ic{width:18px;height:18px;flex:none}
+.nav a .cnt{margin-left:auto;font-size:11px;color:var(--text-3);background:var(--surface-2);padding:1px 7px;border-radius:999px}
+.side .foot{margin-top:auto;padding:12px 16px;border-top:1px solid var(--border);font-size:12px;color:var(--text-3);display:flex;flex-direction:column;gap:6px}
+.engine{display:flex;align-items:center;gap:8px;color:var(--text-2)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--text-3);flex:none}.dot.on{background:var(--good);box-shadow:0 0 0 3px var(--good-soft)}.dot.run{background:var(--accent);animation:pulse 1.2s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(57,135,229,.5)}100%{box-shadow:0 0 0 8px rgba(57,135,229,0)}}
+
+/* ---------- main ---------- */
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{position:sticky;top:0;z-index:10;background:var(--surface);border-bottom:1px solid var(--border);padding:0 24px;height:58px;display:flex;align-items:center;gap:10px}
+.top h1{font-size:16px;margin:0;font-weight:600}
+.top .sub{color:var(--text-3);font-size:12.5px;margin-left:4px}
+.grow{flex:1}
+.btn{display:inline-flex;align-items:center;gap:6px;background:var(--surface);border:1px solid var(--border-strong);color:var(--text);padding:7px 12px;border-radius:8px;cursor:pointer;font-size:13px;font-weight:500;line-height:1;white-space:nowrap}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}.btn.primary:hover{filter:brightness(1.08)}
+.btn.danger{color:var(--bad);border-color:var(--bad)}.btn.ghost{border-color:transparent;background:transparent}.btn.ghost:hover{background:var(--surface-2)}
+.btn.sm{padding:4px 9px;font-size:12px;border-radius:6px}.btn.xs{padding:2px 7px;font-size:11.5px;border-radius:5px}
 .btn:disabled{opacity:.45;cursor:not-allowed}
-.spacer{flex:1}
-label.chk{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:13px}
-input[type=number],input[type=text],select{background:var(--bg);border:1px solid var(--border);color:var(--text);padding:6px 8px;border-radius:6px;font-size:13px}
-input[type=number]{width:80px}
-main{padding:14px 18px;max-width:1600px;margin:0 auto}
-.progress{margin:0 0 14px;background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px 14px}
-.bar{height:8px;background:var(--panel2);border-radius:4px;overflow:hidden;margin-top:8px}
-.bar>div{height:100%;background:linear-gradient(90deg,var(--accent),var(--purple));width:0;transition:width .4s}
-.msg{color:var(--muted);font-size:13px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-bottom:14px}
-.card{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px 12px}
-.card .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
-.card .v{font-size:22px;font-weight:600;margin-top:2px}
-.card .v.sm{font-size:14px;line-height:1.5;white-space:normal}
-.card .s{font-size:12px;color:var(--muted)}
-.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:12px}
-.tab{padding:8px 14px;cursor:pointer;color:var(--muted);border-bottom:2px solid transparent}
-.tab.active{color:var(--text);border-color:var(--accent)}
-.panel{display:none}.panel.active{display:block}
-.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
-table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--border);border-radius:8px;overflow:hidden;font-size:13px}
-th,td{padding:7px 9px;text-align:left;border-bottom:1px solid var(--border);white-space:nowrap}
-th{background:var(--panel2);color:var(--muted);font-weight:500;cursor:pointer;user-select:none}
-tr:hover td{background:#1b212a}
-.tag{display:inline-block;padding:1px 7px;border-radius:5px;font-size:11px;font-weight:600}
-.tag.http{background:#1e3a5f;color:#8cc4ff}.tag.socks4{background:#3b2a5f;color:#c9b3ff}.tag.socks5{background:#1f4a3a;color:#7fe0b4}
-.tag.elite{background:#1f4a3a;color:var(--ok)}.tag.anonymous{background:#4a3a1f;color:var(--warn)}.tag.transparent{background:#4a2222;color:var(--bad)}.tag.unknown{background:#2a323d;color:var(--muted)}
-.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.muted{color:var(--muted)}
-.mono{font-family:ui-monospace,Consolas,monospace}
-.tblwrap{overflow-x:auto}
-.pager{display:flex;gap:8px;align-items:center;margin-top:10px;color:var(--muted)}
-.log{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:10px;font-family:ui-monospace,Consolas,monospace;font-size:12px;max-height:60vh;overflow:auto}
-.log div{padding:2px 0;border-bottom:1px dashed #222a34}
-.settings{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;max-width:900px}
-.settings .card label{display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
-.settings .card > input{width:100%}
-.hint{color:var(--muted);font-size:12px;margin-top:4px}
-.err{color:var(--bad);max-width:280px;overflow:hidden;text-overflow:ellipsis}
-.srcname{max-width:260px;overflow:hidden;text-overflow:ellipsis}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
-.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:20}
-.modal.open{display:flex}
-.modal .box{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:16px 18px;min-width:420px;max-width:720px;max-height:85vh;overflow:auto}
-.modal h3{margin:0 0 10px;font-size:15px;display:flex;align-items:center;gap:8px}
-.kv{display:grid;grid-template-columns:150px 1fr;gap:4px 12px;font-size:13px}
-.kv .k{color:var(--muted)}
-.copy{cursor:pointer;border:1px solid var(--border);border-radius:5px;padding:1px 6px;font-size:11px;color:var(--muted);background:var(--panel2)}
-.copy:hover{color:var(--text);border-color:var(--accent)}
-.mono.click{cursor:pointer}.mono.click:hover{color:var(--accent)}
-textarea{width:100%;min-height:160px;background:var(--bg);border:1px solid var(--border);color:var(--text);padding:8px;border-radius:6px;font-family:ui-monospace,Consolas,monospace;font-size:12px}
-.tag.auth{background:#4a3a1f;color:var(--warn)}
-.tag.dc{background:#2a323d;color:#b8c2d0}.tag.res{background:#1f4a3a;color:var(--ok)}.tag.mob{background:#3b2a5f;color:#c9b3ff}
-.toast{position:fixed;bottom:18px;right:18px;background:var(--panel2);border:1px solid var(--accent);padding:10px 14px;border-radius:8px;display:none;z-index:9}
+.split{display:inline-flex}.split .btn:first-child{border-radius:8px 0 0 8px}.split .btn:last-child{border-radius:0 8px 8px 0;border-left:1px solid rgba(255,255,255,.25);padding:7px 8px}
+.menu{position:absolute;top:calc(100% + 6px);right:0;background:var(--surface);border:1px solid var(--border);border-radius:8px;box-shadow:var(--shadow);min-width:210px;padding:4px;display:none;z-index:20}
+.menu.open{display:block}.menu a{display:block;padding:8px 10px;border-radius:6px;color:var(--text);cursor:pointer}.menu a:hover{background:var(--surface-2)}.menu small{display:block;color:var(--text-3)}
+.rel{position:relative}
+input,select,textarea{font:inherit;background:var(--surface);border:1px solid var(--border-strong);color:var(--text);padding:6px 9px;border-radius:7px;font-size:13px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;margin:0}
+.switch{display:inline-flex;align-items:center;gap:8px;cursor:pointer;color:var(--text-2);font-size:13px;white-space:nowrap}
+.sw{width:34px;height:20px;border-radius:999px;background:var(--surface-3);position:relative;transition:.15s;flex:none}.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.15s;box-shadow:0 1px 2px rgba(0,0,0,.3)}
+.switch input{display:none}.switch input:checked+.sw{background:var(--accent)}.switch input:checked+.sw::after{left:16px}
+
+/* progress banner */
+.banner{display:none;background:var(--surface);border-bottom:1px solid var(--border);padding:12px 24px}
+.banner.show{display:block}
+.steps{display:flex;gap:18px;align-items:center;font-size:12.5px;color:var(--text-3);margin-bottom:8px;flex-wrap:wrap}
+.step{display:flex;align-items:center;gap:6px}.step .n{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--border-strong);display:grid;place-items:center;font-size:10.5px}
+.step.done{color:var(--text-2)}.step.done .n{background:var(--good);border-color:var(--good);color:#fff}
+.step.cur{color:var(--accent);font-weight:600}.step.cur .n{border-color:var(--accent);color:var(--accent)}
+.bar{height:6px;border-radius:3px;background:var(--surface-3);overflow:hidden}.bar>i{display:block;height:100%;background:var(--accent);width:0;transition:width .5s;border-radius:3px}
+.bmsg{display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-2);margin-top:6px;gap:12px;flex-wrap:wrap}
+
+.content{padding:22px 24px 40px;max-width:1500px;width:100%;margin:0 auto}
+.page{display:none}.page.active{display:block}
+.grid{display:grid;gap:14px}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px}
+.card h3{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--text-2);display:flex;align-items:center;justify-content:space-between;gap:8px}
+.kpi .l{font-size:11.5px;color:var(--text-3);text-transform:uppercase;letter-spacing:.05em;font-weight:600}
+.kpi .v{font-size:26px;font-weight:650;letter-spacing:-.02em;margin:4px 0 2px;font-variant-numeric:tabular-nums}
+.kpi .d{font-size:12px;color:var(--text-3)}.kpi .d.up{color:var(--good)}.kpi .d.down{color:var(--bad)}
+.charts{grid-template-columns:repeat(12,1fr)}
+.c4{grid-column:span 4}.c6{grid-column:span 6}.c12{grid-column:span 12}
+@media(max-width:1100px){.c4,.c6{grid-column:span 12}}
+.chart svg{width:100%;height:auto;display:block;overflow:visible}
+.chart text{font-size:11px;fill:var(--text-3)}.chart .lab{fill:var(--text-2)}.chart .val{fill:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.chart .grid line{stroke:var(--border);stroke-width:1}
+.chart rect{transition:opacity .15s}.chart .hover rect:hover{opacity:.75}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--text-2);margin-top:8px;flex-wrap:wrap}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.empty{color:var(--text-3);text-align:center;padding:28px 12px;font-size:13px}
+
+/* toolbar + tables */
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.toolbar .search{min-width:240px;padding-left:30px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238a8985' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:9px center}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:5px 11px;border-radius:999px;border:1px solid var(--border-strong);background:var(--surface);cursor:pointer;font-size:12.5px;color:var(--text-2);user-select:none}
+.chip.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:600}
+.tblwrap{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:auto;max-height:calc(100vh - 250px)}
+table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
+th{position:sticky;top:0;background:var(--surface-2);color:var(--text-3);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.03em;text-align:left;padding:9px 10px;border-bottom:1px solid var(--border);white-space:nowrap;z-index:2}
+th.sort{cursor:pointer;user-select:none}th.sort:hover{color:var(--text)}th .arr{opacity:.35;margin-left:3px}th.on .arr{opacity:1;color:var(--accent)}
+td{padding:7px 10px;border-bottom:1px solid var(--border);white-space:nowrap;vertical-align:middle}
+tbody tr:hover td{background:var(--surface-2)}tbody tr.sel td{background:var(--accent-soft)}
+tbody tr:last-child td{border-bottom:0}
+.mono{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:12.5px}
+.tag{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;line-height:1.4}
+.tag i{width:7px;height:7px;border-radius:50%;display:inline-block}
+.tag.http{background:var(--accent-soft);color:var(--s1)}.tag.socks4{background:rgba(217,89,38,.14);color:var(--s2)}.tag.socks5{background:rgba(25,158,112,.15);color:var(--s3)}
+.tag.elite{background:var(--good-soft);color:var(--good)}.tag.anonymous{background:var(--warn-soft);color:var(--warn)}.tag.transparent{background:var(--bad-soft);color:var(--bad)}.tag.unknown,.tag.neutral{background:var(--surface-3);color:var(--text-2)}
+.tag.auth{background:var(--warn-soft);color:var(--warn)}
+.ok{color:var(--good)}.bad{color:var(--bad)}.warn{color:var(--warn)}.muted{color:var(--text-3)}.dim{color:var(--text-2)}
+.lat{font-variant-numeric:tabular-nums}
+.meter{display:inline-block;width:40px;height:5px;background:var(--surface-3);border-radius:3px;vertical-align:middle;margin-right:6px;overflow:hidden}.meter i{display:block;height:100%;background:var(--seq);border-radius:3px}
+.copy{cursor:pointer;color:var(--text-3);padding:1px 4px;border-radius:4px}.copy:hover{color:var(--accent);background:var(--accent-soft)}
+.click{cursor:pointer}.click:hover{color:var(--accent)}
+.pager{display:flex;gap:8px;align-items:center;margin-top:10px;color:var(--text-3);font-size:12.5px}
+.bulk{display:none;align-items:center;gap:8px;background:var(--accent-soft);border:1px solid var(--accent);color:var(--text);padding:6px 10px;border-radius:8px;font-size:12.5px;margin-bottom:10px}
+.bulk.show{display:flex}
+.ell{max-width:240px;overflow:hidden;text-overflow:ellipsis}
+
+/* drawer */
+.drawer{position:fixed;top:0;right:0;height:100vh;width:460px;max-width:100vw;background:var(--surface);border-left:1px solid var(--border);box-shadow:var(--shadow);transform:translateX(100%);transition:transform .2s;z-index:30;display:flex;flex-direction:column}
+.drawer.open{transform:none}
+.drawer .hd{padding:16px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
+.drawer .bd{padding:4px 18px 14px;overflow:auto;flex:1}
+.drawer .ft{padding:12px 18px;border-top:1px solid var(--border);display:flex;gap:8px;flex-wrap:wrap}
+.kv{display:grid;grid-template-columns:140px 1fr;gap:7px 12px;font-size:13px}.kv .k{color:var(--text-3)}.kv .v{word-break:break-all}
+.sect{font-size:11.5px;color:var(--text-3);text-transform:uppercase;letter-spacing:.05em;font-weight:600;margin:16px 0 8px}
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;z-index:25}.scrim.show{display:block}
+
+/* settings */
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;max-width:1000px}
+.field label{display:block;font-weight:600;font-size:12.5px;margin-bottom:5px}
+.field .hint{color:var(--text-3);font-size:12px;margin-top:5px;line-height:1.4}
+.field>input{width:100%}
+.log{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:12px;max-height:420px;overflow:auto}
+.log div{padding:4px 0;border-bottom:1px dashed var(--border);display:flex;gap:12px}.log .t{color:var(--text-3);flex:none}
+textarea{width:100%;min-height:170px;font-family:ui-monospace,Consolas,monospace;font-size:12px;resize:vertical}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:9px 14px;border-radius:8px;font-size:13px;display:none;z-index:60;box-shadow:var(--shadow);max-width:80vw}
+.stat-row{display:flex;gap:18px;flex-wrap:wrap;font-size:12.5px;color:var(--text-2);margin-bottom:12px}.stat-row b{color:var(--text)}
+kbd{font:11px ui-monospace,monospace;background:var(--surface-3);border:1px solid var(--border-strong);border-bottom-width:2px;border-radius:4px;padding:0 5px;color:var(--text-2)}
+.hero-empty{text-align:center;padding:60px 20px;color:var(--text-2);white-space:normal}.hero-empty h2{margin:12px 0 6px;font-size:18px;color:var(--text)}
+@media(max-width:860px){.side{display:none}}
 </style>
 </head>
 <body>
-<header>
-  <h1>Free Proxy Automator</h1>
-  <span id="status" class="pill">idle</span>
-  <span id="ownip" class="pill" title="Your public IP (used for anonymity detection)">IP: —</span>
-  <button class="btn" id="btnFetch" onclick="run('fetch')">Fetch sources</button>
-  <button class="btn" id="btnCheck" onclick="run('check')">Check proxies</button>
-  <button class="btn primary" id="btnFull" onclick="run('full')">▶ Fetch + Check</button>
-  <button class="btn danger" id="btnStop" onclick="stop()" disabled>■ Stop</button>
-  <span class="spacer"></span>
-  <label class="chk"><input type="checkbox" id="autoEnabled" onchange="saveAuto()"> Auto-run every</label>
-  <input type="number" id="autoInterval" min="5" value="30" onchange="saveAuto()"> min
-  <span id="nextAuto" class="pill" style="display:none"></span>
-</header>
 
-<main>
-  <div class="progress">
-    <div class="msg"><span id="msg">Ready. Click "Fetch + Check" to pull every source and test the proxies.</span><span id="eta"></span></div>
-    <div class="bar"><div id="bar"></div></div>
+<aside class="side">
+  <div class="brand"><div class="mark">P</div><div><b>Free Proxy Automator</b><small>fetch · verify · export</small></div></div>
+  <nav class="nav" id="nav">
+    <a data-page="overview" class="active"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>Overview</a>
+    <a data-page="proxies"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>Proxies<span class="cnt" id="navAlive">0</span></a>
+    <a data-page="sources"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>Sources<span class="cnt" id="navSrc">0</span></a>
+    <a data-page="tools"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a4 4 0 0 0 5 5L22 9l-3 3-3-3 3-3 1.7 1.7M3 21l7.5-7.5"/></svg>Tools</a>
+    <a data-page="activity"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Activity</a>
+    <a data-page="settings"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>Settings</a>
+  </nav>
+  <div class="foot">
+    <div class="engine"><span class="dot" id="engDot"></span><span id="engTxt">Engine idle</span></div>
+    <div id="footIp">Your IP: —</div>
+    <div id="footAuto">Auto-run off</div>
+  </div>
+</aside>
+
+<div class="main">
+  <header class="top">
+    <h1 id="pageTitle">Overview</h1><span class="sub" id="pageSub"></span>
+    <span class="grow"></span>
+    <label class="switch" title="Repeat Fetch + Check automatically"><input type="checkbox" id="autoEnabled" onchange="saveAuto()"><span class="sw"></span>Auto-run every</label>
+    <input type="number" id="autoInterval" min="5" value="30" style="width:66px" onchange="saveAuto()"> <span class="dim">min</span>
+    <span style="width:8px"></span>
+    <div class="rel">
+      <div class="split">
+        <button class="btn primary" id="btnRun" onclick="run('full')">▶ Run pipeline</button>
+        <button class="btn primary" id="btnRunMore" onclick="toggleMenu('runMenu',event)">▾</button>
+      </div>
+      <div class="menu" id="runMenu">
+        <a onclick="run('full')">Fetch + Check<small>Pull every source, then test candidates</small></a>
+        <a onclick="run('fetch')">Fetch only<small>Refresh candidates from all sources</small></a>
+        <a onclick="run('check')">Check only<small>Re-test stored candidates</small></a>
+      </div>
+    </div>
+    <button class="btn danger" id="btnStop" onclick="stop()" disabled>■ Stop</button>
+    <button class="btn ghost" onclick="toggleTheme()" title="Toggle theme" id="themeBtn">☾</button>
+  </header>
+
+  <div class="banner" id="banner">
+    <div class="steps" id="steps"></div>
+    <div class="bar"><i id="bar"></i></div>
+    <div class="bmsg"><span id="bmsg"></span><span id="beta"></span></div>
   </div>
 
-  <div class="cards" id="cards"></div>
+  <div class="content">
 
-  <div class="tabs">
-    <div class="tab active" data-tab="proxies">Proxies</div>
-    <div class="tab" data-tab="sources">Sources</div>
-    <div class="tab" data-tab="tools">Tools</div>
-    <div class="tab" data-tab="log">Log</div>
-    <div class="tab" data-tab="settings">Settings</div>
+    <!-- ================= OVERVIEW ================= -->
+    <section class="page active" id="page-overview">
+      <div class="grid kpis" id="kpis"></div>
+      <div style="height:14px"></div>
+      <div class="grid charts">
+        <div class="card chart c4"><h3>Live proxies by protocol</h3><div id="chProto"></div></div>
+        <div class="card chart c4"><h3>Anonymity of live proxies</h3><div id="chAnon"></div></div>
+        <div class="card chart c4"><h3>IP type of live proxies</h3><div id="chType"></div></div>
+        <div class="card chart c6"><h3>Latency distribution <span class="muted" style="font-weight:400">live proxies, ms</span></h3><div id="chLat"></div></div>
+        <div class="card chart c6"><h3>Live proxies per run</h3><div id="chRuns"></div></div>
+        <div class="card chart c6"><h3>Top countries</h3><div id="chCountry"></div></div>
+        <div class="card chart c6"><h3>Sources contributing most live proxies <button class="btn xs ghost" onclick="go('sources')">All sources →</button></h3><div id="chSources"></div></div>
+        <div class="card c12"><h3>Recent runs <button class="btn xs ghost" onclick="go('activity')">Activity →</button></h3><div style="overflow:auto"><table><thead><tr><th>Kind</th><th>Started</th><th>Duration</th><th>Merged</th><th>New</th><th>Checked</th><th>Live</th><th>Hit rate</th><th>Notes</th></tr></thead><tbody id="runsMini"></tbody></table></div></div>
+      </div>
+    </section>
+
+    <!-- ================= PROXIES ================= -->
+    <section class="page" id="page-proxies">
+      <div class="toolbar">
+        <input class="search" id="fSearch" placeholder="Search IP, ISP, country, source…" oninput="debounce()">
+        <div class="chips" id="stateChips"><span class="chip on" data-v="1">Live</span><span class="chip" data-v="0">Dead</span><span class="chip" data-v="all">All candidates</span></div>
+        <div class="chips" id="protoChips"><span class="chip on" data-v="">Any protocol</span><span class="chip" data-v="http">HTTP</span><span class="chip" data-v="socks4">SOCKS4</span><span class="chip" data-v="socks5">SOCKS5</span></div>
+        <select id="fAnon" onchange="pg=1;loadProxies()"><option value="">Any anonymity</option><option value="elite">Elite</option><option value="anonymous">Anonymous</option><option value="transparent">Transparent</option></select>
+        <label class="switch"><input type="checkbox" id="fHttps" onchange="pg=1;loadProxies()"><span class="sw"></span>HTTPS</label>
+        <input id="fCountry" placeholder="CC" style="width:58px" maxlength="2" oninput="debounce()">
+        <input type="number" id="fLat" placeholder="≤ ms" style="width:84px" oninput="debounce()">
+        <span class="grow"></span>
+        <label class="switch" title="Refresh table while a job runs"><input type="checkbox" id="fLive" checked><span class="sw"></span>Auto-refresh</label>
+        <div class="rel"><button class="btn" onclick="toggleMenu('expMenu',event)">Export ▾</button>
+          <div class="menu" id="expMenu"><a onclick="exportAs('txt')">TXT <small>protocol://ip:port per line, current filters</small></a><a onclick="exportAs('json')">JSON <small>all properties</small></a><a onclick="exportAs('csv')">CSV <small>all properties</small></a><a onclick="copyVisible()">Copy this page <small>to clipboard</small></a></div></div>
+      </div>
+      <div class="bulk" id="bulk"><b id="bulkN">0</b>&nbsp;selected <span class="grow"></span>
+        <button class="btn sm" onclick="bulkCopy()">Copy</button><button class="btn sm" onclick="bulkDownload()">Download TXT</button><button class="btn sm" onclick="bulkTest()">Re-test</button><button class="btn sm ghost" onclick="clearSel()">Clear</button></div>
+      <div class="tblwrap">
+        <table id="ptab">
+          <thead><tr>
+            <th style="width:30px"><input type="checkbox" id="selAll" onchange="toggleAll(this.checked)"></th>
+            <th class="sort" data-sort="protocol">Proto<span class="arr">↕</span></th>
+            <th class="sort" data-sort="ip">Proxy<span class="arr">↕</span></th>
+            <th class="sort" data-sort="latency_ms">Latency<span class="arr">↕</span></th>
+            <th>Anon.</th><th>HTTPS</th>
+            <th class="sort" data-sort="country">Location<span class="arr">↕</span></th>
+            <th>Network</th><th>Type</th>
+            <th class="sort" data-sort="ok_count">Uptime<span class="arr">↕</span></th>
+            <th class="sort" data-sort="source_count">Sources<span class="arr">↕</span></th>
+            <th class="sort" data-sort="last_checked">Checked<span class="arr">↕</span></th>
+            <th></th>
+          </tr></thead>
+          <tbody id="ptable"></tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <button class="btn sm" onclick="pg=Math.max(1,pg-1);loadProxies()">‹ Prev</button><span id="pginfo"></span><button class="btn sm" onclick="pg++;loadProxies()">Next ›</button>
+        <span class="grow"></span> Rows <select id="fPer" onchange="pg=1;loadProxies()"><option>50</option><option selected>100</option><option>250</option><option>500</option></select>
+      </div>
+    </section>
+
+    <!-- ================= SOURCES ================= -->
+    <section class="page" id="page-sources">
+      <div class="stat-row" id="srcStats"></div>
+      <div class="toolbar">
+        <input class="search" id="sSearch" placeholder="Search source name or URL…" oninput="renderSources()">
+        <div class="chips" id="sGroupChips"><span class="chip on" data-v="">All</span><span class="chip" data-v="account">Account</span><span class="chip" data-v="api">API</span><span class="chip" data-v="web">Web lists</span><span class="chip" data-v="github">GitHub</span></div>
+        <div class="chips" id="sStateChips"><span class="chip on" data-v="">Any state</span><span class="chip" data-v="ok">Healthy</span><span class="chip" data-v="err">Failing</span><span class="chip" data-v="off">Disabled</span></div>
+        <span class="grow"></span>
+        <button class="btn sm" onclick="toggleGroup(true)">Enable shown</button><button class="btn sm" onclick="toggleGroup(false)">Disable shown</button><button class="btn sm ghost" onclick="loadSources()">↻</button>
+      </div>
+      <div class="tblwrap"><table><thead><tr><th style="width:30px">On</th><th>Source</th><th>Group</th><th>Protocol</th><th>Parsed</th><th>Live now</th><th>Yield</th><th>Runs</th><th>Time</th><th>Last fetch</th><th>Status</th></tr></thead><tbody id="stable"></tbody></table></div>
+    </section>
+
+    <!-- ================= TOOLS ================= -->
+    <section class="page" id="page-tools">
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(440px,1fr))">
+        <div class="card">
+          <h3>Test your own proxy list</h3>
+          <div class="muted" style="margin-bottom:8px;font-size:12.5px">One per line: <span class="mono">ip:port</span>, <span class="mono">socks5://ip:port</span>, <span class="mono">http://user:pass@ip:port</span> or <span class="mono">ip:port:user:pass</span>. Up to 2000 entries.</div>
+          <textarea id="customList" placeholder="1.2.3.4:8080&#10;socks5://5.6.7.8:1080&#10;http://user:pass@9.9.9.9:3128"></textarea>
+          <div class="toolbar" style="margin-top:8px">
+            <select id="customProto"><option value="auto">Protocol: auto</option><option value="http">HTTP</option><option value="socks4">SOCKS4</option><option value="socks5">SOCKS5</option></select>
+            <label class="switch"><input type="checkbox" id="customSave" checked><span class="sw"></span>Save to database</label>
+            <span class="grow"></span><span id="customSummary" class="dim"></span>
+            <button class="btn primary" id="customBtn" onclick="checkCustom()">Test list</button>
+          </div>
+          <div class="tblwrap" style="max-height:340px"><table><thead><tr><th>Proto</th><th>Proxy</th><th>Result</th><th>Latency</th><th>Anon</th><th>HTTPS</th><th>Exit IP</th><th></th></tr></thead><tbody id="customTable"><tr><td colspan="8" class="empty">Results appear here</td></tr></tbody></table></div>
+        </div>
+        <div class="card">
+          <h3>Pick random live proxies</h3>
+          <div class="toolbar">
+            <select id="rProto"><option value="">Any protocol</option><option value="http">HTTP</option><option value="socks4">SOCKS4</option><option value="socks5">SOCKS5</option></select>
+            <input id="rCountry" placeholder="CC" style="width:58px" maxlength="2">
+            <label class="switch"><input type="checkbox" id="rHttps"><span class="sw"></span>HTTPS</label>
+            <input type="number" id="rLat" placeholder="≤ ms" style="width:84px">
+            <input type="number" id="rN" value="5" min="1" max="100" style="width:66px">
+            <button class="btn" onclick="getRandom()">Pick</button>
+          </div>
+          <textarea id="randomOut" readonly style="min-height:130px" placeholder="Picked proxies appear here"></textarea>
+          <div class="toolbar" style="margin-top:8px"><button class="btn sm" onclick="copyText($('randomOut').value)">Copy</button><span class="muted">API:</span><span class="mono dim" id="randomUrl">/api/random?format=txt</span></div>
+          <div class="sect">Use from code</div>
+          <div class="muted" style="line-height:1.8;font-size:12.5px">
+            <div>Python: <span class="mono">requests.get(url, proxies={"http": p, "https": p})</span></div>
+            <div>curl: <span class="mono">curl -x socks5://ip:port https://api.ipify.org</span></div>
+            <div>Fresh list in a script: <span class="mono">curl "http://127.0.0.1:8765/api/export?format=txt&https=1"</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ACTIVITY ================= -->
+    <section class="page" id="page-activity">
+      <div class="grid" style="grid-template-columns:1fr">
+        <div class="card"><h3>Run history</h3><div style="overflow:auto"><table><thead><tr><th>#</th><th>Kind</th><th>Started</th><th>Duration</th><th>Merged</th><th>New</th><th>Checked</th><th>Live</th><th>Hit rate</th><th>Notes</th></tr></thead><tbody id="runs"></tbody></table></div></div>
+        <div class="card"><h3>Engine log</h3><div class="log" id="log"></div></div>
+      </div>
+    </section>
+
+    <!-- ================= SETTINGS ================= -->
+    <section class="page" id="page-settings">
+      <div class="form">
+        <div class="card field"><label>Check concurrency</label><input type="number" id="cfg_concurrency" min="10" max="2000"><div class="hint">Simultaneous proxy tests. 300–600 is safe on a typical connection.</div></div>
+        <div class="card field"><label>Timeout (seconds)</label><input type="number" id="cfg_timeout" min="2" max="60"><div class="hint">Per request. Lower is faster but drops slow-but-working proxies.</div></div>
+        <div class="card field"><label>Max proxies to check per run</label><input type="number" id="cfg_max_check" min="0"><div class="hint">0 = everything. Candidates are prioritised: currently live first, then those listed by many or live-checked sources. Bulk-dump repos add 400k+ mostly dead entries.</div></div>
+        <div class="card field"><label>Fetch timeout per source (seconds)</label><input type="number" id="cfg_fetch_timeout" min="5" max="120"></div>
+        <div class="card field"><label>Prune after consecutive failures</label><input type="number" id="cfg_prune_after_fails" min="1" max="50"><div class="hint">Dead proxies are deleted after this many failed checks in a row.</div></div>
+        <div class="card field"><label>Checks</label>
+          <div style="margin:6px 0"><label class="switch"><input type="checkbox" id="cfg_https_check"><span class="sw"></span>Test HTTPS (CONNECT) on live proxies</label></div>
+          <div style="margin:6px 0"><label class="switch"><input type="checkbox" id="cfg_geo"><span class="sw"></span>Geolocate live proxies (ip-api.com)</label></div></div>
+        <div class="card field"><label>Webshare API key <span class="muted" style="font-weight:400">optional</span></label><input type="password" id="cfg_webshare_api_key" placeholder="paste key from dashboard.webshare.io/userapi/keys" autocomplete="off"><div class="hint">Webshare's free plan gives 10 authenticated datacenter proxies (HTTP + SOCKS5, 1 GB/month). With a key they are pulled into every fetch with credentials. Type <b>clear</b> to remove a saved key.</div></div>
+        <div class="card field"><label>Actions</label>
+          <div class="toolbar"><button class="btn primary" onclick="saveSettings()">Save settings</button><button class="btn" onclick="prune()">Prune dead now</button><button class="btn danger" onclick="clearDb()">Clear database</button></div>
+          <div class="hint">Shortcuts: <kbd>r</kbd> run pipeline · <kbd>/</kbd> search · <kbd>1</kbd>–<kbd>6</kbd> pages · <kbd>Esc</kbd> close</div></div>
+      </div>
+    </section>
   </div>
+</div>
 
-  <!-- PROXIES -->
-  <section class="panel active" id="tab-proxies">
-    <div class="filters">
-      <select id="fAlive" onchange="pg=1;loadProxies()"><option value="1">Alive only</option><option value="0">Dead only</option><option value="all">All candidates</option></select>
-      <select id="fProto" onchange="pg=1;loadProxies()"><option value="">All protocols</option><option value="http">HTTP</option><option value="socks4">SOCKS4</option><option value="socks5">SOCKS5</option></select>
-      <select id="fAnon" onchange="pg=1;loadProxies()"><option value="">Any anonymity</option><option value="elite">Elite</option><option value="anonymous">Anonymous</option><option value="transparent">Transparent</option></select>
-      <label class="chk"><input type="checkbox" id="fHttps" onchange="pg=1;loadProxies()"> HTTPS capable</label>
-      <input type="text" id="fCountry" placeholder="CC (US)" size="6" maxlength="2" oninput="debounce()">
-      <input type="number" id="fLat" placeholder="max ms" oninput="debounce()" style="width:90px">
-      <input type="text" id="fSearch" placeholder="search ip / source / isp" oninput="debounce()" style="width:200px">
-      <select id="fPer" onchange="pg=1;loadProxies()"><option>50</option><option selected>100</option><option>250</option><option>500</option></select>
-      <label class="chk"><input type="checkbox" id="fLive" checked> live refresh</label>
-      <span class="spacer"></span>
-      <button class="btn small" onclick="copyVisible()">Copy visible</button>
-      <button class="btn small" onclick="exportAs('txt')">Export TXT</button>
-      <button class="btn small" onclick="exportAs('json')">JSON</button>
-      <button class="btn small" onclick="exportAs('csv')">CSV</button>
-    </div>
-    <div class="tblwrap">
-    <table>
-      <thead><tr>
-        <th data-sort="protocol">Proto</th><th data-sort="ip">Proxy</th><th data-sort="latency_ms">Latency</th>
-        <th>Anonymity</th><th>HTTPS</th><th data-sort="country">Country</th><th>City / ISP</th><th>Type</th>
-        <th data-sort="source_count">Sources</th><th data-sort="ok_count">Uptime</th><th data-sort="last_checked">Checked</th><th></th>
-      </tr></thead>
-      <tbody id="ptable"><tr><td colspan="12" class="muted">No data yet.</td></tr></tbody>
-    </table>
-    </div>
-    <div class="pager">
-      <button class="btn small" onclick="pg=Math.max(1,pg-1);loadProxies()">‹ Prev</button>
-      <span id="pginfo"></span>
-      <button class="btn small" onclick="pg++;loadProxies()">Next ›</button>
-    </div>
-  </section>
-
-  <!-- SOURCES -->
-  <section class="panel" id="tab-sources">
-    <div class="filters">
-      <select id="sGroup" onchange="renderSources()"><option value="">All groups</option><option value="account">Account</option><option value="api">API</option><option value="web">Web lists</option><option value="github">GitHub</option></select>
-      <select id="sState" onchange="renderSources()"><option value="">Any state</option><option value="ok">OK</option><option value="err">Error</option><option value="off">Disabled</option></select>
-      <input type="text" id="sSearch" placeholder="search name / url" oninput="renderSources()">
-      <span class="spacer"></span>
-      <button class="btn small" onclick="toggleGroup(true)">Enable shown group</button>
-      <button class="btn small" onclick="toggleGroup(false)">Disable shown group</button>
-      <button class="btn small" onclick="loadSources()">Refresh</button>
-    </div>
-    <div class="tblwrap">
-    <table>
-      <thead><tr><th>On</th><th>Source</th><th>Group</th><th>Proto</th><th>Parsed</th><th>Alive now</th><th>Runs OK/Fail</th><th>Time</th><th>Last fetch</th><th>Status</th></tr></thead>
-      <tbody id="stable"></tbody>
-    </table>
-    </div>
-  </section>
-
-  <!-- TOOLS -->
-  <section class="panel" id="tab-tools">
-    <div class="settings" style="max-width:1200px;grid-template-columns:1fr 1fr">
-      <div class="card">
-        <h3 style="margin:0 0 6px;font-size:14px">Test your own proxy list</h3>
-        <div class="hint" style="margin-bottom:6px">One per line: <span class="mono">ip:port</span>, <span class="mono">socks5://ip:port</span>, <span class="mono">http://user:pass@ip:port</span> or <span class="mono">ip:port:user:pass</span>. Up to 2000 entries, tested immediately with the current settings.</div>
-        <textarea id="customList" placeholder="1.2.3.4:8080&#10;socks5://5.6.7.8:1080"></textarea>
-        <div class="filters" style="margin-top:8px">
-          <select id="customProto"><option value="auto">Protocol: auto (from prefix, default http)</option><option value="http">HTTP</option><option value="socks4">SOCKS4</option><option value="socks5">SOCKS5</option></select>
-          <label class="chk"><input type="checkbox" id="customSave" checked> save results to database</label>
-          <button class="btn primary" id="customBtn" onclick="checkCustom()">Test list</button>
-          <span id="customSummary" class="muted"></span>
-        </div>
-        <div class="tblwrap" style="margin-top:8px"><table><thead><tr><th>Proto</th><th>Proxy</th><th>Result</th><th>Latency</th><th>Anon</th><th>HTTPS</th><th>Exit IP</th><th></th></tr></thead><tbody id="customTable"></tbody></table></div>
-      </div>
-      <div class="card">
-        <h3 style="margin:0 0 6px;font-size:14px">Get a random live proxy</h3>
-        <div class="filters">
-          <select id="rProto"><option value="">Any protocol</option><option value="http">HTTP</option><option value="socks4">SOCKS4</option><option value="socks5">SOCKS5</option></select>
-          <input type="text" id="rCountry" placeholder="CC" size="4" maxlength="2">
-          <label class="chk"><input type="checkbox" id="rHttps"> HTTPS capable</label>
-          <input type="number" id="rLat" placeholder="max ms" style="width:90px">
-          <input type="number" id="rN" value="5" min="1" max="100" style="width:70px">
-          <button class="btn" onclick="getRandom()">Pick</button>
-        </div>
-        <textarea id="randomOut" readonly style="min-height:120px"></textarea>
-        <div class="filters"><button class="btn small" onclick="copyText($('randomOut').value)">Copy</button><span class="muted">Same thing for scripts:</span> <span class="mono" id="randomUrl">/api/random?format=txt</span></div>
-        <h3 style="margin:16px 0 6px;font-size:14px">Use from code</h3>
-        <div class="hint">Export TXT gives <span class="mono">protocol://ip:port</span> lines. Python: <span class="mono">requests.get(url, proxies={"http": p, "https": p})</span>. curl: <span class="mono">curl -x socks5://ip:port https://api.ipify.org</span>.</div>
-      </div>
-    </div>
-  </section>
-
-  <!-- LOG -->
-  <section class="panel" id="tab-log">
-    <div class="filters"><span class="muted">Run history</span></div>
-    <div class="tblwrap"><table><thead><tr><th>Kind</th><th>Started</th><th>Duration</th><th>Fetched</th><th>New</th><th>Checked</th><th>Alive</th><th>Notes</th></tr></thead><tbody id="runs"></tbody></table></div>
-    <div class="filters" style="margin-top:14px"><span class="muted">Live log</span></div>
-    <div class="log" id="log"></div>
-  </section>
-
-  <!-- SETTINGS -->
-  <section class="panel" id="tab-settings">
-    <div class="settings">
-      <div class="card"><label>Check concurrency</label><input type="number" id="cfg_concurrency" min="10" max="2000"><div class="hint">Simultaneous proxy tests. 300–600 is fine on a normal connection.</div></div>
-      <div class="card"><label>Timeout (s)</label><input type="number" id="cfg_timeout" min="2" max="60"><div class="hint">Per-request timeout for proxy tests.</div></div>
-      <div class="card"><label>Max proxies to check per run (0 = all)</label><input type="number" id="cfg_max_check" min="0"><div class="hint">Candidates are prioritised: currently-alive first, then those listed by many/verified sources. Bulk dump repos add 400k+ mostly-dead IPs.</div></div>
-      <div class="card"><label>Fetch timeout per source (s)</label><input type="number" id="cfg_fetch_timeout" min="5" max="120"></div>
-      <div class="card"><label>Prune dead after N consecutive failed checks</label><input type="number" id="cfg_prune_after_fails" min="1" max="50"></div>
-      <div class="card"><label>Flags</label>
-        <label class="chk"><input type="checkbox" id="cfg_https_check"> Test HTTPS (CONNECT) support on alive proxies</label><br>
-        <label class="chk"><input type="checkbox" id="cfg_geo"> Geolocate alive proxies (ip-api.com, rate-limited)</label>
-      </div>
-      <div class="card"><label>Webshare API key (optional)</label><input type="text" id="cfg_webshare_api_key" placeholder="paste key from dashboard.webshare.io/userapi/keys" autocomplete="off">
-        <div class="hint" id="wsHint">Webshare's free plan gives 10 authenticated datacenter proxies (HTTP + SOCKS5, 1 GB/month). With a key they are pulled into every fetch with their username:password.</div></div>
-      <div class="card"><button class="btn primary" onclick="saveSettings()">Save settings</button>
-        <div style="margin-top:10px"><button class="btn small" onclick="prune()">Prune dead now</button> <button class="btn small danger" onclick="clearDb()">Clear database</button></div></div>
-    </div>
-  </section>
-</main>
+<div class="scrim" id="scrim" onclick="closeDrawer()"></div>
+<aside class="drawer" id="drawer">
+  <div class="hd"><div id="dTitle" style="flex:1"></div><button class="btn ghost sm" onclick="closeDrawer()">✕</button></div>
+  <div class="bd" id="dBody"></div>
+  <div class="ft"><button class="btn primary sm" id="dCopy">Copy proxy URL</button><button class="btn sm" id="dTest">Re-test</button><button class="btn sm" id="dJson">Copy JSON</button></div>
+</aside>
 <div class="toast" id="toast"></div>
-<div class="modal" id="modal" onclick="if(event.target===this)this.classList.remove('open')"><div class="box"><h3 id="mTitle"></h3><div class="kv" id="mBody"></div><div class="filters" style="margin-top:12px"><button class="btn small" id="mCopy">Copy proxy</button><button class="btn small" id="mCopyJson">Copy JSON</button><button class="btn small" onclick="$('modal').classList.remove('open')">Close</button></div></div></div>
 
 <script>
-let pg=1, sort='latency_ms', order='asc', state=null, sources=[], timer=null, lastRunning=false, lastTableRefresh=0;
+/* ---------------- state & helpers ---------------- */
+let pg=1,sort='latency_ms',order='asc',state=null,sources=[],timer=null,lastRunning=false,lastTableRefresh=0,sel=new Set(),rowsCache=[];
 const $=id=>document.getElementById(id);
-const fmtAgo=t=>{if(!t)return '—';const s=Math.max(0,Date.now()/1000-t);if(s<60)return Math.round(s)+'s ago';if(s<3600)return Math.round(s/60)+'m ago';if(s<86400)return (s/3600).toFixed(1)+'h ago';return (s/86400).toFixed(1)+'d ago'};
 const n=x=>(x??0).toLocaleString();
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',2500)}
-
-document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{document.querySelectorAll('.tab,.panel').forEach(e=>e.classList.remove('active'));t.classList.add('active');$('tab-'+t.dataset.tab).classList.add('active');if(t.dataset.tab==='sources')loadSources()});
-document.querySelectorAll('th[data-sort]').forEach(th=>th.onclick=()=>{const s=th.dataset.sort;if(sort===s)order=order==='asc'?'desc':'asc';else{sort=s;order='asc'}pg=1;loadProxies()});
-let deb;function debounce(){clearTimeout(deb);deb=setTimeout(()=>{pg=1;loadProxies()},350)}
-
+const fmtAgo=t=>{if(!t)return '—';const s=Math.max(0,Date.now()/1000-t);if(s<60)return Math.round(s)+'s ago';if(s<3600)return Math.round(s/60)+'m ago';if(s<86400)return (s/3600).toFixed(1)+'h ago';return (s/86400).toFixed(1)+'d ago'};
+const fmtTs=t=>t?new Date(t*1000).toLocaleString():'—';
+const fmtDur=s=>s<60?Math.round(s)+'s':s<3600?Math.floor(s/60)+'m '+Math.round(s%60)+'s':(s/3600).toFixed(1)+'h';
+const purl=r=>`${r.protocol}://${r.username?encodeURIComponent(r.username)+':'+encodeURIComponent(r.password||'')+'@':''}${r.ip}:${r.port}`;
+const key=r=>`${r.protocol}|${r.ip}|${r.port}`;
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',2600)}
 async function api(path,opts){const r=await fetch(path,opts);if(!r.ok){let m=r.statusText;try{m=(await r.json()).detail||m}catch(e){}throw new Error(m)}return r.json()}
-async function run(kind){try{await api('/api/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind})});toast('Started: '+kind);poll()}catch(e){toast(e.message)}}
-async function stop(){await api('/api/stop',{method:'POST'});toast('Stop requested')}
+const post=(p,b)=>api(p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+async function copyText(t){try{await navigator.clipboard.writeText(t)}catch(e){const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove()}toast('Copied '+(t.includes('\n')?t.split('\n').length+' lines':t.length>50?t.slice(0,50)+'…':t))}
+function download(name,text){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}));a.download=name;a.click()}
+const PC={http:'var(--s1)',socks4:'var(--s2)',socks5:'var(--s3)'};
+const tagP=p=>`<span class="tag ${p}"><i style="background:${PC[p]}"></i>${p.toUpperCase()}</span>`;
+const tagA=a=>`<span class="tag ${a||'unknown'}">${a?a[0].toUpperCase()+a.slice(1):'Unknown'}</span>`;
+const typeTag=r=>r.mobile?'<span class="tag neutral">Mobile</span>':r.hosting===1?'<span class="tag neutral">Datacenter</span>':r.hosting===0?'<span class="tag neutral">Residential</span>':'<span class="muted">—</span>';
+const authTag=r=>r.username?` <span class="tag auth" title="${esc(r.username)}:${esc(r.password||'')}">🔒</span>`:'';
+const latCls=ms=>ms<1000?'ok':ms<3000?'':ms<5000?'warn':'bad';
 
+/* ---------------- navigation ---------------- */
+const TITLES={overview:['Overview','health of the proxy pool'],proxies:['Proxies','verified proxies, filter and export'],sources:['Sources','where candidates come from'],tools:['Tools','test your own lists, pick proxies'],activity:['Activity','runs and engine log'],settings:['Settings','engine configuration']};
+function go(p){document.querySelectorAll('.nav a').forEach(a=>a.classList.toggle('active',a.dataset.page===p));document.querySelectorAll('.page').forEach(s=>s.classList.toggle('active',s.id==='page-'+p));$('pageTitle').textContent=TITLES[p][0];$('pageSub').textContent=TITLES[p][1];history.replaceState(null,'','#'+p);if(p==='sources')loadSources();if(p==='proxies')loadProxies(true)}
+document.querySelectorAll('.nav a').forEach(a=>a.onclick=()=>go(a.dataset.page));
+function toggleMenu(id,ev){ev.stopPropagation();document.querySelectorAll('.menu').forEach(m=>{if(m.id!==id)m.classList.remove('open')});$(id).classList.toggle('open')}
+document.addEventListener('click',()=>document.querySelectorAll('.menu').forEach(m=>m.classList.remove('open')));
+function applyTheme(t){document.documentElement.dataset.theme=t;$('themeBtn').textContent=t==='dark'?'☾':'☀'}
+function toggleTheme(){const t=document.documentElement.dataset.theme==='dark'?'light':'dark';applyTheme(t);try{localStorage.setItem('theme',t)}catch(e){}}
+try{const t=localStorage.getItem('theme');if(t)applyTheme(t)}catch(e){}
+document.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,select'))return;const m={'1':'overview','2':'proxies','3':'sources','4':'tools','5':'activity','6':'settings'};if(m[e.key])go(m[e.key]);if(e.key==='r'&&!$('btnRun').disabled)run('full');if(e.key==='/'){e.preventDefault();go('proxies');$('fSearch').focus()}if(e.key==='Escape')closeDrawer()});
+function chips(id,cb){document.querySelectorAll('#'+id+' .chip').forEach(c=>c.onclick=()=>{document.querySelectorAll('#'+id+' .chip').forEach(x=>x.classList.remove('on'));c.classList.add('on');cb(c.dataset.v)})}
+const chipVal=id=>document.querySelector('#'+id+' .chip.on').dataset.v;
+chips('stateChips',()=>{pg=1;loadProxies()});chips('protoChips',()=>{pg=1;loadProxies()});chips('sGroupChips',renderSources);chips('sStateChips',renderSources);
+
+/* ---------------- polling ---------------- */
+async function run(kind){try{await post('/api/run',{kind});toast('Started: '+kind);poll()}catch(e){toast(e.message)}}
+async function stop(){await post('/api/stop',{});toast('Stop requested')}
 async function poll(){
-  try{state=await api('/api/state')}catch(e){$('status').textContent='backend offline';return schedule()}
-  const j=state.job, s=state.stats, cfg=state.settings;
-  $('status').textContent=j.running?j.phase:'idle';$('status').className='pill'+(j.running?' run':'');
-  $('ownip').textContent='IP: '+(j.own_ip||'—');
-  $('msg').textContent=j.message||'Ready.';
-  const pct=j.total?Math.min(100,100*j.done/j.total):0;$('bar').style.width=(j.running?pct:0)+'%';
-  let eta='';if(j.running&&j.started&&j.done>0&&j.total>j.done){const rate=j.done/((Date.now()/1000)-j.started);if(rate>0)eta='ETA ~'+Math.round((j.total-j.done)/rate)+'s · '+pct.toFixed(1)+'%'}
-  $('eta').textContent=eta;
-  ['btnFetch','btnCheck','btnFull'].forEach(b=>$(b).disabled=j.running);$('btnStop').disabled=!j.running;
+  try{state=await api('/api/state')}catch(e){$('engTxt').textContent='Backend offline';$('engDot').className='dot';return schedule()}
+  const j=state.job,s=state.stats,cfg=state.settings;
+  $('engDot').className='dot '+(j.running?'run':'on');$('engTxt').textContent=j.running?('Engine: '+j.phase):'Engine idle';
+  $('footIp').textContent='Your IP: '+(j.own_ip||'—');
+  $('footAuto').textContent=cfg.auto_enabled?('Auto-run every '+cfg.auto_interval_min+' min'+(j.next_auto?' · next in '+Math.max(0,Math.round((j.next_auto-Date.now()/1000)/60))+' min':'')):'Auto-run off';
+  $('navAlive').textContent=n(s.alive);$('navSrc').textContent=state.sources_enabled;
+  $('btnRun').disabled=$('btnRunMore').disabled=j.running;$('btnStop').disabled=!j.running;
   if(document.activeElement!==$('autoInterval')){$('autoEnabled').checked=!!cfg.auto_enabled;$('autoInterval').value=cfg.auto_interval_min}
-  $('nextAuto').style.display=cfg.auto_enabled?'':'none';if(j.next_auto)$('nextAuto').textContent='next auto run in '+Math.max(0,Math.round((j.next_auto-Date.now()/1000)/60))+' min';
-  const an=s.by_anonymity||{};
-  $('cards').innerHTML=[
-    ['Candidates',n(s.total),n(s.checked)+' checked'],
-    ['Alive',n(s.alive),s.checked?(100*s.alive/Math.max(1,s.checked)).toFixed(1)+'% of checked':''],
-    ['HTTP',n(s.by_protocol.http),'alive'],['SOCKS4',n(s.by_protocol.socks4),'alive'],['SOCKS5',n(s.by_protocol.socks5),'alive'],
-    ['HTTPS capable',n(s.https_ok),'CONNECT works'],
-    ['Elite / Anon / Transp.',n(an.elite)+' / '+n(an.anonymous)+' / '+n(an.transparent),''],
-    ['Median latency',s.median_latency?s.median_latency+' ms':'—',''],
-    ['Sources',state.sources_enabled+' / '+state.sources_configured,(s.sources_ok||0)+' OK last fetch'],
-    ['Top countries',(s.countries||[]).slice(0,4).map(c=>c.cc+' '+c.n).join(' · ')||'—',''],
-  ].map(c=>`<div class="card"><div class="k">${c[0]}</div><div class="v${String(c[1]).length>14?' sm':''}">${c[1]}</div><div class="s">${c[2]}</div></div>`).join('');
-  $('log').innerHTML=(state.log||[]).slice().reverse().map(l=>`<div><span class="muted">${new Date(l.t*1000).toLocaleTimeString()}</span> ${esc(l.msg)}</div>`).join('');
-  $('runs').innerHTML=(s.runs||[]).map(r=>`<tr><td>${r.kind}</td><td>${new Date(r.started*1000).toLocaleString()}</td><td>${Math.round(r.finished-r.started)}s</td><td>${n(r.fetched)}</td><td>${n(r.new_proxies)}</td><td>${n(r.checked)}</td><td class="ok">${n(r.alive)}</td><td class="muted">${esc(r.notes)}</td></tr>`).join('')||'<tr><td colspan="8" class="muted">No runs yet</td></tr>';
+  $('banner').classList.toggle('show',j.running);
+  if(j.running){
+    const order=['fetching','preparing','checking','geolocating'];const labels={fetching:'Fetch sources',preparing:'Prepare judges',checking:'Check proxies',geolocating:'Geolocate'};
+    const cur=order.indexOf(j.phase);const shown=j.kind==='fetch'?['fetching']:j.kind==='check'?['preparing','checking','geolocating']:order;
+    $('steps').innerHTML=shown.map((p,i)=>{const idx=order.indexOf(p);const cls=idx<cur?'done':idx===cur?'cur':'';return `<span class="step ${cls}"><span class="n">${idx<cur?'✓':i+1}</span>${labels[p]}</span>`}).join('');
+    const pct=j.total?Math.min(100,100*j.done/j.total):0;$('bar').style.width=pct+'%';$('bmsg').textContent=j.message||'';
+    let eta='';if(j.started&&j.done>0&&j.total>j.done){const rate=j.done/((Date.now()/1000)-j.started);if(rate>0)eta='~'+fmtDur((j.total-j.done)/rate)+' left · '+pct.toFixed(1)+'%'}$('beta').textContent=eta;
+  }
+  renderOverview();
+  $('log').innerHTML=(state.log||[]).slice().reverse().map(l=>`<div><span class="t">${new Date(l.t*1000).toLocaleTimeString()}</span><span>${esc(l.msg)}</span></div>`).join('')||'<div class="empty">No log yet</div>';
+  const runRow=(r,withId)=>`<tr>${withId?`<td class="muted">${r.id}</td>`:''}<td><span class="tag neutral">${r.kind}</span></td><td>${new Date(r.started*1000).toLocaleString()}</td><td>${fmtDur(r.finished-r.started)}</td><td>${n(r.fetched)}</td><td>${n(r.new_proxies)}</td><td>${n(r.checked)}</td><td class="ok">${n(r.alive)}</td><td>${r.checked?(100*r.alive/r.checked).toFixed(1)+'%':'—'}</td><td class="muted">${esc(r.notes)}</td></tr>`;
+  $('runs').innerHTML=(s.runs||[]).map(r=>runRow(r,true)).join('')||'<tr><td colspan="10" class="empty">No runs yet</td></tr>';
+  $('runsMini').innerHTML=(s.runs||[]).slice(0,5).map(r=>runRow(r,false)).join('')||'<tr><td colspan="9" class="empty">No runs yet — press <b>Run pipeline</b> to start.</td></tr>';
   fillSettings(cfg);
   const now=Date.now();
-  if(j.running&&$('fLive').checked&&now-lastTableRefresh>5000){lastTableRefresh=now;loadProxies(true)}
-  if(lastRunning&&!j.running){loadProxies();if($('tab-sources').classList.contains('active'))loadSources()}
-  lastRunning=j.running;
-  schedule();
+  if(j.running&&$('fLive').checked&&now-lastTableRefresh>5000&&$('page-proxies').classList.contains('active')){lastTableRefresh=now;loadProxies(true)}
+  if(lastRunning&&!j.running){loadProxies(true);if($('page-sources').classList.contains('active'))loadSources();toast(j.message||'Job finished')}
+  lastRunning=j.running;schedule();
 }
-function schedule(){clearTimeout(timer);timer=setTimeout(poll,state&&state.job.running?1500:5000)}
+function schedule(){clearTimeout(timer);timer=setTimeout(poll,state&&state.job.running?1500:6000)}
 
-let settingsFilled=false;
-function fillSettings(cfg){if(settingsFilled)return;settingsFilled=true;for(const k of ['concurrency','timeout','max_check','fetch_timeout','prune_after_fails'])$('cfg_'+k).value=cfg[k];$('cfg_https_check').checked=cfg.https_check;$('cfg_geo').checked=cfg.geo;if(cfg.webshare_api_key_set){$('cfg_webshare_api_key').placeholder='key saved ('+cfg.webshare_api_key+') — paste a new one to replace, or type "clear"'}}
-async function saveSettings(){const b={};for(const k of ['concurrency','timeout','max_check','fetch_timeout','prune_after_fails'])b[k]=+$('cfg_'+k).value;b.https_check=$('cfg_https_check').checked;b.geo=$('cfg_geo').checked;const ws=$('cfg_webshare_api_key').value.trim();if(ws==='clear')b.webshare_api_key='';else if(ws)b.webshare_api_key=ws;await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});$('cfg_webshare_api_key').value='';settingsFilled=false;toast('Settings saved')}
-async function saveAuto(){await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({auto_enabled:$('autoEnabled').checked,auto_interval_min:+$('autoInterval').value})});toast('Auto-run '+($('autoEnabled').checked?'enabled':'disabled'))}
-async function prune(){const r=await api('/api/prune',{method:'POST'});toast('Pruned '+r.pruned);loadProxies()}
-async function clearDb(){if(!confirm('Delete all proxies and run history?'))return;try{await api('/api/clear',{method:'POST'});toast('Cleared');loadProxies()}catch(e){toast(e.message)}}
+/* ---------------- overview ---------------- */
+function renderOverview(){
+  const s=state.stats,runs=(s.runs||[]).filter(r=>r.checked>0);
+  const prev=runs[1]?runs[1].alive:null,cur=s.alive;const delta=prev!=null?cur-prev:null;
+  const rate=s.checked?100*s.alive/s.checked:0,failing=state.sources_enabled-s.sources_ok;
+  $('kpis').innerHTML=[
+    ['Live proxies',n(cur),delta==null?'verified working':`${delta>=0?'+':''}${n(delta)} vs previous run`,delta==null?'':delta>=0?'up':'down'],
+    ['Fast (< 1 s)',n(s.fast),'of live proxies'],
+    ['HTTPS capable',n(s.https_ok),'CONNECT tunnel works'],
+    ['Median latency',s.median_latency?s.median_latency+' ms':'—','live proxies'],
+    ['Candidates',n(s.total),`${n(s.checked)} checked · ${n(s.unchecked)} pending`],
+    ['Hit rate',rate.toFixed(1)+'%','live ÷ all checked'],
+    ['Sources healthy',`${s.sources_ok} / ${state.sources_enabled}`,failing>0?`${failing} failing`:'all responding',failing>10?'down':''],
+  ].map(k=>`<div class="card kpi"><div class="l">${k[0]}</div><div class="v">${k[1]}</div><div class="d ${k[3]||''}">${k[2]}</div></div>`).join('');
+  renderCharts();
+}
+function renderCharts(){
+  if(!state)return;const s=state.stats;
+  const bp=s.by_protocol||{},ph=s.proto_https||{};
+  $('chProto').innerHTML=hbars([{l:'HTTP',v:bp.http||0,c:'var(--s1)',sub:ph.http||0},{l:'SOCKS4',v:bp.socks4||0,c:'var(--s2)',sub:ph.socks4||0},{l:'SOCKS5',v:bp.socks5||0,c:'var(--s3)',sub:ph.socks5||0}],{subLabel:'HTTPS capable'})
+    +`<div class="legend"><span><i style="background:var(--s1)"></i>HTTP</span><span><i style="background:var(--s2)"></i>SOCKS4</span><span><i style="background:var(--s3)"></i>SOCKS5</span><span><i style="background:var(--text);opacity:.3"></i>of which HTTPS capable</span></div>`;
+  const an=s.by_anonymity||{};
+  $('chAnon').innerHTML=hbars([{l:'Elite',v:an.elite||0,c:'var(--seq)'},{l:'Anonymous',v:an.anonymous||0,c:'var(--seq)'},{l:'Transparent',v:an.transparent||0,c:'var(--seq)'}])+'<div class="legend muted" style="display:block;line-height:1.5">Elite hides your IP and sends no proxy headers · Anonymous sends proxy headers · Transparent leaks your IP</div>';
+  const bt=s.by_type||{};const unknownT=Math.max(0,s.alive-((bt.datacenter||0)+(bt.residential||0)+(bt.mobile||0)));
+  $('chType').innerHTML=hbars([{l:'Datacenter',v:bt.datacenter||0,c:'var(--seq)'},{l:'Residential',v:bt.residential||0,c:'var(--seq)'},{l:'Mobile',v:bt.mobile||0,c:'var(--seq)'},{l:'Not geolocated',v:unknownT,c:'var(--border-strong)'}]);
+  $('chLat').innerHTML=histogram(s.latency_hist||[]);
+  $('chRuns').innerHTML=lineChart((s.runs||[]).filter(r=>r.checked>0).slice().reverse());
+  $('chCountry').innerHTML=hbars((s.countries||[]).slice(0,10).map(c=>({l:`${c.cc} · ${c.country||''}`,v:c.n,c:'var(--seq)'})),{wide:true});
+  $('chSources').innerHTML=hbars((state.top_sources||[]).map(t=>({l:t.name,v:t.n,c:'var(--seq)'})),{wide:true});
+}
+function hbars(items,o={}){
+  if(!items.length||!items.some(i=>i.v>0))return '<div class="empty">No data yet</div>';
+  const max=Math.max(...items.map(i=>i.v),1),lw=o.wide?180:96,W=o.wide?520:360,H=items.length*26+4,bw=W-lw-56;
+  return `<svg viewBox="0 0 ${W} ${H}" class="hover">`+items.map((it,i)=>{const y=i*26+4,w=Math.max(it.v>0?4:0,bw*it.v/max);
+    const sub=it.sub!=null&&it.v?`<rect x="${lw}" y="${y+4}" width="${Math.max(2,bw*it.sub/max)}" height="14" rx="4" fill="var(--text)" opacity=".28"><title>${n(it.sub)} ${o.subLabel}</title></rect>`:'';
+    return `<text x="${lw-8}" y="${y+15}" text-anchor="end" class="lab">${esc(it.l.length>28?it.l.slice(0,27)+'…':it.l)}<title>${esc(it.l)}</title></text><rect x="${lw}" y="${y+4}" width="${w}" height="14" rx="4" fill="${it.c}"><title>${esc(it.l)}: ${n(it.v)}${it.sub!=null?' ('+n(it.sub)+' '+o.subLabel+')':''}</title></rect>${sub}<text x="${lw+w+8}" y="${y+15}" class="val">${n(it.v)}</text>`}).join('')+'</svg>';
+}
+function histogram(h){
+  if(!h.length||!h.some(b=>b.n>0))return '<div class="empty">No live proxies yet</div>';
+  const max=Math.max(...h.map(b=>b.n),1),W=520,H=170,pl=36,pb=28,bw=(W-pl-8)/h.length;
+  const lab=b=>b.hi>=100000?`${b.lo/1000}s+`:b.hi<=1000?`${b.lo}–${b.hi}`:`${b.lo/1000}–${b.hi/1000}s`;
+  let g='';[0,.5,1].forEach(f=>{const y=H-pb-(H-pb-10)*f;g+=`<line x1="${pl}" x2="${W}" y1="${y}" y2="${y}"/><text x="${pl-6}" y="${y+4}" text-anchor="end">${Math.round(max*f)}</text>`});
+  return `<svg viewBox="0 0 ${W} ${H}" class="hover"><g class="grid">${g}</g>`+h.map((b,i)=>{const bh=(H-pb-10)*b.n/max,x=pl+i*bw+2,y=H-pb-bh;return `<rect x="${x}" y="${y}" width="${bw-4}" height="${Math.max(bh,b.n?3:0)}" rx="4" fill="var(--seq)"><title>${lab(b)} ms: ${n(b.n)} proxies</title></rect><text x="${x+(bw-4)/2}" y="${H-pb+14}" text-anchor="middle">${lab(b)}</text>`+(b.n&&bh>16?`<text x="${x+(bw-4)/2}" y="${y-4}" text-anchor="middle" class="val">${n(b.n)}</text>`:'')}).join('')+'</svg>';
+}
+function lineChart(runs){
+  if(runs.length<2)return '<div class="empty">Needs at least two completed check runs</div>';
+  const W=520,H=170,pl=40,pb=26,max=Math.max(...runs.map(r=>r.alive),1);
+  const X=i=>pl+(W-pl-10)*i/(runs.length-1),Y=v=>H-pb-(H-pb-12)*v/max;
+  let g='';[0,.5,1].forEach(f=>{const y=Y(max*f);g+=`<line x1="${pl}" x2="${W}" y1="${y}" y2="${y}"/><text x="${pl-6}" y="${y+4}" text-anchor="end">${Math.round(max*f)}</text>`});
+  const path=runs.map((r,i)=>`${i?'L':'M'}${X(i).toFixed(1)},${Y(r.alive).toFixed(1)}`).join(' ');
+  const area=path+` L${X(runs.length-1).toFixed(1)},${H-pb} L${pl},${H-pb} Z`;
+  const step=Math.ceil(runs.length/6);
+  return `<svg viewBox="0 0 ${W} ${H}"><g class="grid">${g}</g><path d="${area}" fill="var(--seq)" opacity=".12"/><path d="${path}" fill="none" stroke="var(--seq)" stroke-width="2" stroke-linejoin="round"/>`+
+    runs.map((r,i)=>`<circle cx="${X(i)}" cy="${Y(r.alive)}" r="4.5" fill="var(--seq)" stroke="var(--surface)" stroke-width="2"><title>${new Date(r.started*1000).toLocaleString()} · ${r.kind}: ${n(r.alive)} live of ${n(r.checked)} checked</title></circle>`+(i%step===0||i===runs.length-1?`<text x="${X(i)}" y="${H-pb+14}" text-anchor="middle">${new Date(r.started*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</text>`:'')).join('')+'</svg>';
+}
 
-function qs(){const p=new URLSearchParams();p.set('alive',$('fAlive').value);if($('fProto').value)p.set('protocol',$('fProto').value);if($('fAnon').value)p.set('anonymity',$('fAnon').value);if($('fHttps').checked)p.set('https','1');if($('fCountry').value)p.set('country',$('fCountry').value);if($('fLat').value)p.set('max_latency',$('fLat').value);if($('fSearch').value)p.set('search',$('fSearch').value);return p}
+/* ---------------- proxies ---------------- */
+let deb;function debounce(){clearTimeout(deb);deb=setTimeout(()=>{pg=1;loadProxies()},350)}
+document.querySelectorAll('th.sort').forEach(th=>th.onclick=()=>{const s=th.dataset.sort;if(sort===s)order=order==='asc'?'desc':'asc';else{sort=s;order='asc'}pg=1;loadProxies()});
+function qs(){const p=new URLSearchParams();p.set('alive',chipVal('stateChips'));const pr=chipVal('protoChips');if(pr)p.set('protocol',pr);if($('fAnon').value)p.set('anonymity',$('fAnon').value);if($('fHttps').checked)p.set('https','1');if($('fCountry').value)p.set('country',$('fCountry').value);if($('fLat').value)p.set('max_latency',$('fLat').value);if($('fSearch').value)p.set('search',$('fSearch').value);return p}
 async function loadProxies(silent){
   const p=qs();p.set('sort',sort);p.set('order',order);p.set('page',pg);p.set('per_page',$('fPer').value);
   let d;try{d=await api('/api/proxies?'+p)}catch(e){return}
-  const rows=d.rows.map(r=>`<tr>
-    <td><span class="tag ${r.protocol}">${r.protocol}</span></td>
-    <td><span class="mono click" title="click to copy ${purl(r)}" onclick="copyText(this.dataset.u)" data-u="${purl(r)}">${r.ip}:${r.port}</span> <span class="copy" onclick="copyText('${r.ip}:${r.port}')" title="copy ip:port only">⧉</span>${authTag(r)}</td>
-    <td>${r.latency_ms!=null?`<span class="${r.latency_ms<1500?'ok':r.latency_ms<4000?'warn':'bad'}">${r.latency_ms} ms</span>`:'<span class="muted">—</span>'}</td>
-    <td><span class="tag ${r.anonymity||'unknown'}">${r.anonymity||'?'}</span></td>
+  rowsCache=d.rows;
+  document.querySelectorAll('th.sort').forEach(th=>{th.classList.toggle('on',th.dataset.sort===sort);th.querySelector('.arr').textContent=th.dataset.sort===sort?(order==='asc'?'↑':'↓'):'↕'});
+  $('ptable').innerHTML=d.rows.map(r=>{const k=key(r);return `<tr class="${sel.has(k)?'sel':''}" data-k="${k}">
+    <td><input type="checkbox" ${sel.has(k)?'checked':''} onchange="toggleSel('${k}',this.checked)"></td>
+    <td>${tagP(r.protocol)}</td>
+    <td><span class="mono click" data-u="${esc(purl(r))}" onclick="openDetail('${r.ip}',${r.port},'${r.protocol}')">${r.ip}:${r.port}</span> <span class="copy" title="Copy ${esc(purl(r))}" onclick="copyText(this.parentNode.querySelector('.mono').dataset.u)">⧉</span>${authTag(r)}</td>
+    <td class="lat ${r.latency_ms!=null?latCls(r.latency_ms):'muted'}">${r.latency_ms!=null?r.latency_ms+' ms':'—'}</td>
+    <td>${r.anonymity?tagA(r.anonymity):'<span class="muted">—</span>'}</td>
     <td>${r.https_ok==null?'<span class="muted">—</span>':r.https_ok?'<span class="ok">✓</span>':'<span class="bad">✗</span>'}</td>
-    <td>${r.country_code?`<b>${r.country_code}</b> <span class="muted">${esc(r.country||'')}</span>`:'<span class="muted">—</span>'}</td>
-    <td class="muted" style="max-width:220px;overflow:hidden;text-overflow:ellipsis" title="${esc(r.isp)}">${esc([r.city,r.isp].filter(Boolean).join(' · '))}</td>
+    <td>${r.country_code?`<b>${r.country_code}</b> <span class="dim">${esc(r.city||r.country||'')}</span>`:'<span class="muted">—</span>'}</td>
+    <td class="dim ell" style="max-width:150px" title="${esc(r.asn||'')} ${esc(r.isp||'')}">${esc(r.isp||'—')}</td>
     <td>${typeTag(r)}</td>
+    <td title="${r.ok_count} OK of ${r.check_count||0} checks">${r.uptime_pct!=null?`<span class="meter"><i style="width:${r.uptime_pct}%"></i></span>${r.uptime_pct}%`:'<span class="muted">—</span>'}</td>
     <td title="${esc(r.sources.join('\n'))}">${r.source_count}</td>
-    <td title="${r.ok_count} OK of ${r.check_count||0} checks">${r.uptime_pct!=null?r.uptime_pct+'%':'—'} <span class="muted">(${r.check_count||0})</span></td>
-    <td class="muted" title="${r.error?esc(r.error):''}">${fmtAgo(r.last_checked)}${r.alive?'':r.last_checked?' <span class="bad">✗</span>':''}</td>
-    <td style="white-space:nowrap"><button class="btn small" onclick="showDetail('${r.ip}',${r.port},'${r.protocol}')">ⓘ</button> <button class="btn small" onclick="testOne('${r.ip}',${r.port},'${r.protocol}',this)">test</button></td>
-  </tr>`).join('');
-  $('ptable').innerHTML=rows||'<tr><td colspan="12" class="muted">No proxies match.</td></tr>';
+    <td class="muted" title="${r.error?esc(r.error):''}">${fmtAgo(r.last_checked)}${!r.alive&&r.last_checked?' <span class="bad">✗</span>':''}</td>
+    <td><button class="btn xs" onclick="testOne('${r.ip}',${r.port},'${r.protocol}',this)">test</button></td></tr>`}).join('')
+    ||`<tr><td colspan="13"><div class="hero-empty"><h2>${state&&state.stats.total?'No proxies match these filters':'No proxies yet'}</h2>${state&&state.stats.total?'Try widening the filters.':'Press <b>Run pipeline</b> to fetch every source and verify the candidates.'}</div></td></tr>`;
   const pages=Math.max(1,Math.ceil(d.total/d.per_page));if(pg>pages){pg=pages;return loadProxies(silent)}
-  $('pginfo').textContent=`${n(d.total)} proxies · page ${pg} / ${pages}`;
+  $('pginfo').textContent=`${n(d.total)} proxies · page ${pg} of ${pages}`;
+  $('selAll').checked=d.rows.length>0&&d.rows.every(r=>sel.has(key(r)));updateBulk();
 }
-async function testOne(ip,port,protocol,btn){btn.disabled=true;btn.textContent='…';try{const r=await api('/api/test_one',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ip,port,protocol})});toast(`${ip}:${port} → ${r.alive?'ALIVE '+r.latency_ms+'ms '+r.anonymity+(r.https_ok?' https✓':''):'dead: '+r.error}`);loadProxies(true)}catch(e){toast(e.message)}btn.disabled=false;btn.textContent='test'}
-function exportAs(fmt){const p=qs();p.set('format',fmt);p.set('alive',$('fAlive').value==='1'?'1':'0');window.open('/api/export?'+p,'_blank')}
-async function copyVisible(){const t=[...document.querySelectorAll('#ptable .mono.click')].map(e=>e.dataset.u).join('\n');try{await navigator.clipboard.writeText(t);toast('Copied '+t.split('\n').length+' proxies')}catch(e){toast('Clipboard blocked')}}
+function toggleSel(k,on){on?sel.add(k):sel.delete(k);const tr=document.querySelector(`tr[data-k="${k}"]`);if(tr)tr.classList.toggle('sel',on);updateBulk()}
+function toggleAll(on){rowsCache.forEach(r=>toggleSel(key(r),on));document.querySelectorAll('#ptable input[type=checkbox]').forEach(c=>c.checked=on)}
+function clearSel(){sel.clear();loadProxies(true)}
+function updateBulk(){$('bulk').classList.toggle('show',sel.size>0);$('bulkN').textContent=sel.size}
+const selItems=()=>[...sel].map(k=>{const [protocol,ip,port]=k.split('|');return {protocol,ip,port:+port}});
+function selUrls(){const m=new Map(rowsCache.map(r=>[key(r),r]));return selItems().map(it=>{const r=m.get(key(it));return r?purl(r):`${it.protocol}://${it.ip}:${it.port}`})}
+function bulkCopy(){copyText(selUrls().join('\n'))}
+function bulkDownload(){download('proxies_selected.txt',selUrls().join('\n'));toast('Downloaded '+sel.size+' proxies')}
+async function bulkTest(){toast('Re-testing '+sel.size+' proxies…');try{const d=await post('/api/test_many',{items:selItems()});toast(`${d.alive} of ${d.total} still alive`);loadProxies(true)}catch(e){toast(e.message)}}
+function copyVisible(){copyText(rowsCache.map(purl).join('\n'))}
+function exportAs(fmt){const p=qs();p.set('format',fmt);p.set('alive',chipVal('stateChips')==='1'?'1':'0');window.open('/api/export?'+p,'_blank')}
+async function testOne(ip,port,protocol,btn){if(btn){btn.disabled=true;btn.textContent='…'}try{const r=await post('/api/test_one',{ip,port,protocol});toast(`${ip}:${port} → ${r.alive?'alive · '+r.latency_ms+' ms · '+r.anonymity+(r.https_ok?' · https ✓':''):'dead: '+r.error}`);loadProxies(true);if($('drawer').classList.contains('open')&&$('drawer').dataset.k===`${protocol}|${ip}|${port}`)openDetail(ip,port,protocol)}catch(e){toast(e.message)}if(btn){btn.disabled=false;btn.textContent='test'}}
 
-const purl=r=>`${r.protocol}://${r.username?encodeURIComponent(r.username)+':'+encodeURIComponent(r.password||'')+'@':''}${r.ip}:${r.port}`;
-const authTag=r=>r.username?` <span class="tag auth" title="${esc(r.username)}:${esc(r.password||'')}">🔒 auth</span>`:'';
-function typeTag(r){if(r.mobile)return '<span class="tag mob">mobile</span>';if(r.hosting===1)return '<span class="tag dc">datacenter</span>';if(r.hosting===0)return '<span class="tag res">residential</span>';return '<span class="muted">—</span>'}
-async function copyText(t){try{await navigator.clipboard.writeText(t);toast('Copied: '+(t.length>60?t.slice(0,60)+'…':t))}catch(e){const ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();toast('Copied')}}
-const fmtTs=t=>t?new Date(t*1000).toLocaleString():'—';
-async function showDetail(ip,port,protocol){
+/* drawer */
+async function openDetail(ip,port,protocol){
   let r;try{r=await api(`/api/proxy?ip=${ip}&port=${port}&protocol=${protocol}`)}catch(e){return toast(e.message)}
-  const url=purl(r);
-  $('mTitle').innerHTML=`<span class="tag ${r.protocol}">${r.protocol}</span> <span class="mono">${r.ip}:${r.port}</span> ${r.alive?'<span class="ok">● alive</span>':'<span class="bad">● dead</span>'}`;
-  const rows=[
-    ['Proxy URL',`<span class="mono">${esc(url)}</span>`],['Credentials',r.username?`<span class="mono">${esc(r.username)} : ${esc(r.password||'')}</span>`:'none (open proxy)'],['Latency',r.latency_ms!=null?r.latency_ms+' ms':'—'],
-    ['Anonymity',`<span class="tag ${r.anonymity||'unknown'}">${r.anonymity||'unknown'}</span>`],['HTTPS (CONNECT)',r.https_ok==null?'not tested':r.https_ok?'<span class="ok">works</span>':'<span class="bad">fails</span>'],
-    ['Exit IP',r.exit_ip?`${r.exit_ip}${r.exit_ip!==r.ip?' <span class="muted">(differs from proxy IP)</span>':''}`:'—'],
-    ['Country',r.country_code?`${r.country_code} · ${esc(r.country||'')}`:'—'],['City',esc(r.city||'—')],['ISP',esc(r.isp||'—')],['ASN',esc(r.asn||'—')],
-    ['IP type',typeTag(r)],['Timezone',esc(r.timezone||'—')],
-    ['Uptime',r.uptime_pct!=null?`${r.uptime_pct}% (${r.ok_count} OK / ${r.check_count} checks)`:'—'],['Consecutive fails',r.fail_count],
-    ['Last error',esc(r.error||'—')],['Judge used',esc(r.judge||'—')],
-    ['First seen',fmtTs(r.first_seen)],['Last seen in a source',fmtTs(r.last_seen)],['Last checked',fmtTs(r.last_checked)],
-    ['Score',r.score],['Sources ('+r.source_count+')',r.sources.map(esc).join('<br>')],
-  ];
-  $('mBody').innerHTML=rows.map(([k,v])=>`<div class="k">${k}</div><div>${v}</div>`).join('');
-  $('mCopy').onclick=()=>copyText(url);$('mCopyJson').onclick=()=>copyText(JSON.stringify(r,null,1));
-  $('modal').classList.add('open');
+  const d=$('drawer');d.dataset.k=`${protocol}|${ip}|${port}`;
+  $('dTitle').innerHTML=`${tagP(r.protocol)} <span class="mono" style="font-size:14px;font-weight:600">${r.ip}:${r.port}</span> ${r.alive?'<span class="tag elite">● Live</span>':'<span class="tag transparent">● Dead</span>'}`;
+  const kv=rows=>`<div class="kv">${rows.map(([k,v])=>`<div class="k">${k}</div><div class="v">${v}</div>`).join('')}</div>`;
+  $('dBody').innerHTML=
+    `<div class="sect">Connection</div>`+kv([['Proxy URL',`<span class="mono">${esc(purl(r))}</span>`],['Credentials',r.username?`<span class="mono">${esc(r.username)} : ${esc(r.password||'')}</span>`:'<span class="muted">none — open proxy</span>'],['Latency',r.latency_ms!=null?`<span class="${latCls(r.latency_ms)}">${r.latency_ms} ms</span>`:'—'],['Anonymity',tagA(r.anonymity)],['HTTPS CONNECT',r.https_ok==null?'<span class="muted">not tested</span>':r.https_ok?'<span class="ok">works</span>':'<span class="bad">fails</span>'],['Exit IP',r.exit_ip?`<span class="mono">${r.exit_ip}</span>${r.exit_ip!==r.ip?' <span class="muted">differs from proxy IP</span>':''}`:'—'],['Judge used',esc(r.judge||'—')]])+
+    `<div class="sect">Network</div>`+kv([['Country',r.country_code?`${r.country_code} · ${esc(r.country||'')}`:'—'],['City',esc(r.city||'—')],['ISP',esc(r.isp||'—')],['ASN',esc(r.asn||'—')],['IP type',typeTag(r)],['Timezone',esc(r.timezone||'—')]])+
+    `<div class="sect">Reliability</div>`+kv([['Uptime',r.uptime_pct!=null?`<span class="meter"><i style="width:${r.uptime_pct}%"></i></span>${r.uptime_pct}% <span class="muted">(${r.ok_count} OK / ${r.check_count} checks)</span>`:'—'],['Consecutive failures',r.fail_count],['Last error',esc(r.error||'—')],['First seen',fmtTs(r.first_seen)],['Last seen in a list',fmtTs(r.last_seen)],['Last checked',fmtTs(r.last_checked)],['Priority score',r.score]])+
+    `<div class="sect">Listed by ${r.source_count} source${r.source_count===1?'':'s'}</div><div class="dim" style="font-size:12.5px;line-height:1.7">${r.sources.map(esc).join('<br>')}</div>`;
+  $('dCopy').onclick=()=>copyText(purl(r));$('dJson').onclick=()=>copyText(JSON.stringify(r,null,1));$('dTest').onclick=()=>testOne(r.ip,r.port,r.protocol);
+  d.classList.add('open');$('scrim').classList.add('show');
 }
-async function checkCustom(){
-  const btn=$('customBtn');btn.disabled=true;btn.textContent='Testing…';$('customSummary').textContent='';
-  try{
-    const d=await api('/api/check_custom',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:$('customList').value,protocol:$('customProto').value,save:$('customSave').checked})});
-    $('customSummary').textContent=`${d.alive} alive of ${d.total}`;
-    $('customTable').innerHTML=d.results.map(r=>`<tr><td><span class="tag ${r.protocol}">${r.protocol}</span></td><td class="mono">${r.ip}:${r.port}${authTag(r)}</td><td>${r.alive?'<span class="ok">alive</span>':'<span class="bad">'+esc(r.error||'dead')+'</span>'}</td><td>${r.latency_ms!=null?r.latency_ms+' ms':'—'}</td><td>${r.anonymity||'—'}</td><td>${r.https_ok==null?'—':r.https_ok?'✓':'✗'}</td><td class="mono">${r.exit_ip||'—'}</td><td><span class="copy" onclick="copyText(this.dataset.u)" data-u="${purl(r)}">⧉</span></td></tr>`).join('');
-  }catch(e){toast(e.message)}
-  btn.disabled=false;btn.textContent='Test list';
-}
-async function getRandom(){
-  const p=new URLSearchParams();if($('rProto').value)p.set('protocol',$('rProto').value);if($('rCountry').value)p.set('country',$('rCountry').value);if($('rHttps').checked)p.set('https','1');if($('rLat').value)p.set('max_latency',$('rLat').value);p.set('n',$('rN').value);
-  $('randomUrl').textContent='/api/random?'+p+'&format=txt';
-  const rows=await api('/api/random?'+p);$('randomOut').value=rows.map(purl).join('\n')||'(no live proxy matches)';
-}
+function closeDrawer(){$('drawer').classList.remove('open');$('scrim').classList.remove('show')}
+
+/* ---------------- sources ---------------- */
 async function loadSources(){sources=await api('/api/sources');renderSources()}
 function renderSources(){
-  const g=$('sGroup').value,st=$('sState').value,q=$('sSearch').value.toLowerCase();
+  const g=chipVal('sGroupChips'),st=chipVal('sStateChips'),q=$('sSearch').value.toLowerCase();
+  const ok=sources.filter(s=>s.enabled&&s.last_fetch&&!s.last_error).length,err=sources.filter(s=>s.enabled&&s.last_error).length,off=sources.filter(s=>!s.enabled).length,parsed=sources.reduce((a,s)=>a+(s.last_count||0),0);
+  $('srcStats').innerHTML=`<span><b>${sources.length}</b> sources</span><span class="ok"><b>${ok}</b> healthy</span><span class="bad"><b>${err}</b> failing</span><span class="muted"><b>${off}</b> disabled</span><span><b>${n(parsed)}</b> entries parsed in last fetch</span>`;
   const rows=sources.filter(s=>(!g||s.group===g)&&(!q||s.name.toLowerCase().includes(q)||s.url.toLowerCase().includes(q))&&(!st||(st==='ok'&&s.enabled&&s.last_fetch&&!s.last_error)||(st==='err'&&s.enabled&&s.last_error)||(st==='off'&&!s.enabled)));
-  $('stable').innerHTML=rows.map(s=>`<tr style="${s.enabled?'':'opacity:.5'}">
-    <td><input type="checkbox" ${s.enabled?'checked':''} onchange="toggleSource('${s.id}',this.checked)"></td>
-    <td class="srcname"><a href="${esc(s.url)}" target="_blank" title="${esc(s.url)}">${esc(s.name)}</a>${s.verified?' <span class="muted" title="live-checked upstream list">★</span>':''}</td>
-    <td class="muted">${s.group}</td><td>${s.protocol==='mixed'?'<span class="muted">mixed</span>':`<span class="tag ${s.protocol}">${s.protocol}</span>`}</td>
-    <td>${s.last_count!=null?n(s.last_count):'—'}</td><td class="${s.alive_contrib?'ok':'muted'}">${n(s.alive_contrib)}</td>
-    <td class="muted">${s.ok_runs}/${s.fail_runs}</td><td class="muted">${s.last_ms!=null?s.last_ms+' ms':'—'}</td><td class="muted">${fmtAgo(s.last_fetch)}</td>
-    <td>${!s.last_fetch?'<span class="muted">never</span>':s.last_error?`<span class="dot" style="background:var(--bad)"></span><span class="err" title="${esc(s.last_error)}">${esc(s.last_error)}</span>`:'<span class="dot" style="background:var(--ok)"></span>OK'}</td>
-  </tr>`).join('')||'<tr><td colspan="10" class="muted">No sources match.</td></tr>';
+  const maxC=Math.max(...sources.map(s=>s.alive_contrib||0),1);
+  $('stable').innerHTML=rows.map(s=>{const y=s.last_count?100*(s.alive_contrib||0)/s.last_count:null;return `<tr style="${s.enabled?'':'opacity:.5'}">
+    <td><input type="checkbox" ${s.enabled?'checked':''} ${s.group==='account'?'disabled':''} onchange="toggleSource('${s.id}',this.checked)"></td>
+    <td class="ell" style="max-width:280px"><a href="${esc(s.url)}" target="_blank" title="${esc(s.url)}">${esc(s.name)}</a>${s.verified?' <span class="muted" title="upstream list is live-checked">★</span>':''}</td>
+    <td><span class="tag neutral">${s.group}</span></td><td>${s.protocol==='mixed'?'<span class="muted">mixed</span>':tagP(s.protocol)}</td>
+    <td>${s.last_count!=null?n(s.last_count):'—'}</td>
+    <td><span class="meter"><i style="width:${100*(s.alive_contrib||0)/maxC}%"></i></span>${n(s.alive_contrib||0)}</td>
+    <td class="dim">${y!=null?y.toFixed(1)+'%':'—'}</td>
+    <td class="muted">${s.ok_runs} ok · ${s.fail_runs} fail</td><td class="muted">${s.last_ms!=null?s.last_ms+' ms':'—'}</td><td class="muted">${fmtAgo(s.last_fetch)}</td>
+    <td>${!s.last_fetch?'<span class="muted">never fetched</span>':s.last_error?`<span class="tag transparent" title="${esc(s.last_error)}">✗ ${esc(s.last_error.length>34?s.last_error.slice(0,33)+'…':s.last_error)}</span>`:'<span class="tag elite">✓ OK</span>'}</td></tr>`}).join('')||'<tr><td colspan="11" class="empty">No sources match</td></tr>';
 }
-async function toggleSource(id,enabled){await api('/api/sources/toggle',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,enabled})});loadSources()}
-async function toggleGroup(enabled){await api('/api/sources/toggle_group',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({group:$('sGroup').value||'all',enabled})});loadSources()}
+async function toggleSource(id,enabled){await post('/api/sources/toggle',{id,enabled});loadSources()}
+async function toggleGroup(enabled){await post('/api/sources/toggle_group',{group:chipVal('sGroupChips')||'all',enabled});loadSources()}
 
-poll();loadProxies();
+/* ---------------- tools ---------------- */
+async function checkCustom(){
+  const btn=$('customBtn');btn.disabled=true;btn.textContent='Testing…';$('customSummary').textContent='';
+  try{const d=await post('/api/check_custom',{text:$('customList').value,protocol:$('customProto').value,save:$('customSave').checked});
+    $('customSummary').innerHTML=`<b class="ok">${d.alive}</b> alive of ${d.total}`;
+    $('customTable').innerHTML=d.results.map(r=>`<tr><td>${tagP(r.protocol)}</td><td class="mono">${r.ip}:${r.port}${authTag(r)}</td><td>${r.alive?'<span class="ok">alive</span>':'<span class="bad">'+esc(r.error||'dead')+'</span>'}</td><td class="lat">${r.latency_ms!=null?r.latency_ms+' ms':'—'}</td><td>${r.anonymity?tagA(r.anonymity):'—'}</td><td>${r.https_ok==null?'—':r.https_ok?'<span class="ok">✓</span>':'<span class="bad">✗</span>'}</td><td class="mono dim">${r.exit_ip||'—'}</td><td><span class="copy" data-u="${esc(purl(r))}" onclick="copyText(this.dataset.u)">⧉</span></td></tr>`).join('');
+  }catch(e){toast(e.message)}btn.disabled=false;btn.textContent='Test list';
+}
+async function getRandom(){const p=new URLSearchParams();if($('rProto').value)p.set('protocol',$('rProto').value);if($('rCountry').value)p.set('country',$('rCountry').value);if($('rHttps').checked)p.set('https','1');if($('rLat').value)p.set('max_latency',$('rLat').value);p.set('n',$('rN').value);$('randomUrl').textContent='/api/random?'+p+'&format=txt';const rows=await api('/api/random?'+p);$('randomOut').value=rows.map(purl).join('\n')||'(no live proxy matches)'}
+
+/* ---------------- settings ---------------- */
+let settingsFilled=false;
+function fillSettings(cfg){if(settingsFilled)return;settingsFilled=true;for(const k of ['concurrency','timeout','max_check','fetch_timeout','prune_after_fails'])$('cfg_'+k).value=cfg[k];$('cfg_https_check').checked=cfg.https_check;$('cfg_geo').checked=cfg.geo;if(cfg.webshare_api_key_set)$('cfg_webshare_api_key').placeholder='key saved ('+cfg.webshare_api_key+') — paste a new one to replace'}
+async function saveSettings(){const b={};for(const k of ['concurrency','timeout','max_check','fetch_timeout','prune_after_fails'])b[k]=+$('cfg_'+k).value;b.https_check=$('cfg_https_check').checked;b.geo=$('cfg_geo').checked;const ws=$('cfg_webshare_api_key').value.trim();if(ws==='clear')b.webshare_api_key='';else if(ws)b.webshare_api_key=ws;await post('/api/settings',b);$('cfg_webshare_api_key').value='';settingsFilled=false;toast('Settings saved');poll()}
+async function saveAuto(){await post('/api/settings',{auto_enabled:$('autoEnabled').checked,auto_interval_min:+$('autoInterval').value});toast('Auto-run '+($('autoEnabled').checked?'enabled':'disabled'))}
+async function prune(){const r=await post('/api/prune',{});toast('Pruned '+r.pruned+' dead proxies');loadProxies(true)}
+async function clearDb(){if(!confirm('Delete all proxies and run history? Sources and settings are kept.'))return;try{await post('/api/clear',{});toast('Database cleared');loadProxies(true);poll()}catch(e){toast(e.message)}}
+
+/* ---------------- boot ---------------- */
+const h0=location.hash.replace('#','');if(TITLES[h0])go(h0);
+poll();loadProxies(true);
 </script>
 </body>
 </html>

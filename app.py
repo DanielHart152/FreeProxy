@@ -213,7 +213,9 @@ def api_state():
     k = safe.get("webshare_api_key") or ""
     safe["webshare_api_key_set"] = bool(k)
     safe["webshare_api_key"] = (k[:4] + "…" + k[-4:]) if len(k) > 8 else ("set" if k else "")
-    return {"job": JOB.state, "stats": db.stats(), "settings": safe, "log": list(JOB.log)[-60:],
+    contrib = sorted(db.source_alive_contrib().items(), key=lambda x: -x[1])[:10]
+    return {"job": JOB.state, "stats": db.stats(), "settings": safe, "log": list(JOB.log)[-80:],
+            "top_sources": [{"name": k, "n": v} for k, v in contrib],
             "sources_configured": len(SOURCES), "sources_enabled": len(enabled_sources())}
 
 
@@ -426,6 +428,32 @@ async def api_check_custom(req: CustomReq):
     for r in results:
         r["username"], r["password"] = creds.get((r["ip"], r["port"], r["protocol"]), (None, None))
     results.sort(key=lambda r: (not r["alive"], r["latency_ms"] or 1e9))
+    return {"total": len(results), "alive": sum(r["alive"] for r in results), "results": results}
+
+
+class ManyReq(BaseModel):
+    items: list
+
+
+@app.post("/api/test_many")
+async def api_test_many(req: ManyReq):
+    """Re-test a selection of proxies immediately (max 300)."""
+    items = []
+    for it in req.items[:300]:
+        r = db.get_proxy(it["ip"], int(it["port"]), it["protocol"])
+        if r:
+            items.append((r["ip"], r["port"], r["protocol"], r.get("username"), r.get("password")))
+    if not items:
+        raise HTTPException(400, "nothing to test")
+    own_ip = JOB.state.get("own_ip") or await get_own_ip()
+    judges = await probe_judges()
+    if not judges:
+        raise HTTPException(503, "no judge reachable")
+    JOB.set(own_ip=own_ip, judges=[j["url"] for j in judges])
+    results = []
+    await check_many(items, judges, own_ip, concurrency=min(SETTINGS["concurrency"], 300), timeout=SETTINGS["timeout"],
+                     https_check=SETTINGS["https_check"], flush=lambda b: results.extend(b), flush_every=50)
+    db.save_check_results(results)
     return {"total": len(results), "alive": sum(r["alive"] for r in results), "results": results}
 
 

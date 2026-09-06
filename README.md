@@ -34,7 +34,7 @@ Then open http://127.0.0.1:8765
 - `checker.py` – proxy tester (aiohttp + aiohttp-socks)
 - `geo.py` – ip-api.com batch geolocation
 - `db.py` – SQLite schema and queries (`proxies.db`)
-- `static/index.html` – the dashboard
+- `static/index.html` – the dashboard (Overview with charts, Proxies workbench, Sources health, Tools, Activity, Settings; dark/light)
 - `settings.json` – persisted settings (created on first change)
 - `free_proxy_providers.md` – research notes: every provider found, including ones that cannot be scraped (JS-only pages, Cloudflare, paid trials)
 

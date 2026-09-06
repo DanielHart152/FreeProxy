@@ -167,12 +167,25 @@ def stats():
                      c("SELECT country_code, country, COUNT(*) n FROM proxies WHERE alive=1 AND country_code IS NOT NULL GROUP BY country_code ORDER BY n DESC LIMIT 15")]
         med = c("SELECT latency_ms FROM proxies WHERE alive=1 AND latency_ms IS NOT NULL ORDER BY latency_ms").fetchall()
         median = med[len(med) // 2][0] if med else None
-        last_runs = [dict(r) for r in c("SELECT * FROM runs ORDER BY id DESC LIMIT 10")]
+        last_runs = [dict(r) for r in c("SELECT * FROM runs ORDER BY id DESC LIMIT 30")]
+        edges = [0, 500, 1000, 1500, 2000, 3000, 4000, 6000, 8000, 100000]
+        hist = []
+        for lo, hi in zip(edges, edges[1:]):
+            n_ = c("SELECT COUNT(*) FROM proxies WHERE alive=1 AND latency_ms>=? AND latency_ms<?", (lo, hi)).fetchone()[0]
+            hist.append({"lo": lo, "hi": hi, "n": n_})
+        proto_https = {r[0]: r[1] for r in c("SELECT protocol, COUNT(*) FROM proxies WHERE alive=1 AND https_ok=1 GROUP BY protocol")}
+        by_type = {"datacenter": c("SELECT COUNT(*) FROM proxies WHERE alive=1 AND hosting=1 AND (mobile IS NULL OR mobile=0)").fetchone()[0],
+                   "residential": c("SELECT COUNT(*) FROM proxies WHERE alive=1 AND hosting=0 AND (mobile IS NULL OR mobile=0)").fetchone()[0],
+                   "mobile": c("SELECT COUNT(*) FROM proxies WHERE alive=1 AND mobile=1").fetchone()[0]}
+        fast = c("SELECT COUNT(*) FROM proxies WHERE alive=1 AND latency_ms<1000").fetchone()[0]
+        with_auth = c("SELECT COUNT(*) FROM proxies WHERE alive=1 AND username IS NOT NULL").fetchone()[0]
+        unchecked = c("SELECT COUNT(*) FROM proxies WHERE last_checked IS NULL").fetchone()[0]
         src_ok = c("SELECT COUNT(*) FROM source_stats WHERE last_error IS NULL").fetchone()[0]
         src_total = c("SELECT COUNT(*) FROM source_stats").fetchone()[0]
     return {"total": total, "alive": alive, "checked": checked, "by_protocol": by_proto, "by_anonymity": by_anon,
             "https_ok": https_ok, "countries": countries, "median_latency": median, "runs": last_runs,
-            "sources_ok": src_ok, "sources_total": src_total}
+            "sources_ok": src_ok, "sources_total": src_total, "latency_hist": hist, "proto_https": proto_https,
+            "by_type": by_type, "fast": fast, "with_auth": with_auth, "unchecked": unchecked}
 
 
 def query_proxies(protocol=None, alive=None, anonymity=None, country=None, https_only=False, search=None,
