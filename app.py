@@ -1,5 +1,18 @@
 """Free Proxy Automator - FastAPI backend + job runner + scheduler."""
+import os
+# Use the pure-Python implementations of aiohttp and its helper libraries (multidict, yarl, frozenlist, propcache).
+# With their C extensions enabled, this long-running server intermittently corrupted the heap under concurrent
+# fetching on Windows / CPython 3.10 (builtins and attributes resolving to unrelated objects, then a hard crash);
+# it died within 4 fetch runs in repeated stress tests and survived 8+ with pure Python. The speed difference is
+# irrelevant at this load. Must be set before aiohttp is imported.
+for _v in ("AIOHTTP_NO_EXTENSIONS", "MULTIDICT_NO_EXTENSIONS", "YARL_NO_EXTENSIONS", "FROZENLIST_NO_EXTENSIONS", "PROPCACHE_NO_EXTENSIONS"):
+    os.environ.setdefault(_v, "1")
 import asyncio
+import sys
+if sys.platform == "win32":
+    # The Proactor loop corrupted the heap under mass cancelled connects; the selector loop is safe. It caps a
+    # process at ~250 sockets, which is fine for the server because all mass probing runs in worker processes.
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 import csv
 import io
 import json
@@ -13,7 +26,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import db
-from checker import check_many, check_one, get_own_ip, probe_judges, speed_test, target_check, tcp_prefilter, proto_prefilter
+from checker import check_many, check_one, get_own_ip, probe_judges, speed_test, target_check
+from runner import run_stage
 from gateway import GATEWAY
 from fetcher import fetch_all, expand_meta
 from geo import geolocate
@@ -150,60 +164,86 @@ async def step_check():
     if not judges:
         JOB.logline("No proxy judge reachable - cannot check proxies")
         return 0, 0
-    cands = await asyncio.to_thread(db.candidates_for_check, SETTINGS["max_check"])
+    rows = await asyncio.to_thread(db.candidates_for_check, SETTINGS["max_check"])
+    cands = [{"ip": c[0], "port": c[1], "protocol": c[2], "username": c[3], "password": c[4], "alive": int(bool(c[5]))} for c in rows]
+    stopped = lambda: JOB.stop_event.is_set()  # noqa
+
     if SETTINGS.get("prefilter") and len(cands) > 2000:
-        # Stage 1: TCP connect on every unique ip:port (previously-live proxies skip straight to the full check)
+        # ---- stage 1: TCP connect on every unique ip:port (previously-live proxies skip straight to the full check)
         t1 = time.time()
-        keep = [c for c in cands if c[5]]
-        rest = [c for c in cands if not c[5]]
-        pairs = list({(c[0], c[1]) for c in rest})
-        JOB.set(phase="prefiltering", done=0, total=len(pairs), alive=0,
-                message=f"TCP pre-filter: probing {len(pairs):,} unique ip:port at concurrency {SETTINGS['prefilter_concurrency']}")
+        keep = [c for c in cands if c["alive"]]
+        rest = [c for c in cands if not c["alive"]]
+        pairs = [{"ip": ip, "port": port} for ip, port in {(c["ip"], c["port"]) for c in rest}]
+        JOB.set(phase="prefiltering", done=0, total=len(pairs), alive=0, message=f"TCP pre-filter: probing {len(pairs):,} unique ip:port")
         JOB.logline(f"Pre-filter started: {len(pairs):,} unique ip:port from {len(rest):,} candidates ({len(keep):,} live ones skip it)")
+        open_set, closed_n = set(), 0
 
-        def pprog(done, total, open_n):
-            JOB.set(done=done, total=total, alive=open_n, message=f"TCP pre-filter {done:,}/{total:,} — {open_n:,} ports open")
+        def on_tcp(batch):
+            nonlocal closed_n
+            closed = [(r["ip"], r["port"]) for r in batch if not r["open"]]
+            open_set.update((r["ip"], r["port"]) for r in batch if r["open"])
+            closed_n += len(closed)
+            if closed:
+                db.mark_tcp_dead(closed)
+            JOB.set(alive=len(open_set))
 
-        open_pairs, closed_n = await tcp_prefilter(pairs, concurrency=int(SETTINGS["prefilter_concurrency"]),
-                                                   timeout=float(SETTINGS["prefilter_timeout"]), progress=pprog,
-                                                   stop_event=JOB.stop_event, on_batch=db.mark_tcp_dead)
-        open_set = set(open_pairs)
-        rest = [c for c in rest if (c[0], c[1]) in open_set]
-        JOB.logline(f"Pre-filter done: {len(open_pairs):,} open, {closed_n:,} closed ({time.time() - t1:.0f}s); "
+        await run_stage("tcp", pairs, int(SETTINGS["prefilter_concurrency"]), float(SETTINGS["prefilter_timeout"]),
+                        progress=lambda d, t: JOB.set(done=d, total=t, message=f"TCP pre-filter {d:,}/{t:,} — {len(open_set):,} ports open"),
+                        on_results=on_tcp, stop_event=JOB.stop_event)
+        if run_stage.last_errors:
+            JOB.logline("Pre-filter worker problems: " + "; ".join(run_stage.last_errors[:3]))
+        rest = [c for c in rest if (c["ip"], c["port"]) in open_set]
+        JOB.logline(f"Pre-filter done: {len(open_set):,} open, {closed_n:,} closed ({time.time() - t1:.0f}s, {run_stage.last_procs} workers); "
                     f"{len(rest):,} protocol candidates go to the handshake probe")
-        if JOB.stop_event.is_set():
+        if stopped():
             return 0, 0
-        # Stage 2: raw protocol handshake on the open ports (SOCKS hello / HTTP relay of a known page)
+
+        # ---- stage 2: raw protocol handshake on the open ports
         t2 = time.time()
         JOB.set(phase="probing", done=0, total=len(rest), alive=0, message=f"Protocol handshake: probing {len(rest):,} candidates")
+        passing, failed_n = [], 0
 
-        def hprog(done, total, ok_n):
-            JOB.set(done=done, total=total, alive=ok_n, message=f"Protocol handshake {done:,}/{total:,} — {ok_n:,} speak their protocol")
+        def on_proto(batch):
+            nonlocal failed_n
+            bad = [r for r in batch if not r["ok"]]
+            passing.extend(r for r in batch if r["ok"])
+            failed_n += len(bad)
+            if bad:
+                db.mark_proto_dead([(r["ip"], r["port"], r["protocol"]) for r in bad])
+            JOB.set(alive=len(passing))
 
-        passing, failed_n = await proto_prefilter(rest, concurrency=int(SETTINGS["prefilter_concurrency"]) // 2,
-                                                  timeout=max(3.0, float(SETTINGS["prefilter_timeout"]) * 2), progress=hprog,
-                                                  stop_event=JOB.stop_event, on_batch=db.mark_proto_dead)
-        cands = keep + passing
+        await run_stage("proto", rest, int(SETTINGS["prefilter_concurrency"]) // 2, max(3.0, float(SETTINGS["prefilter_timeout"]) * 2),
+                        progress=lambda d, t: JOB.set(done=d, total=t, message=f"Protocol handshake {d:,}/{t:,} — {len(passing):,} speak their protocol"),
+                        on_results=on_proto, stop_event=JOB.stop_event)
+        if run_stage.last_errors:
+            JOB.logline("Handshake worker problems: " + "; ".join(run_stage.last_errors[:3]))
+        cands = keep + [{k: r.get(k) for k in ("ip", "port", "protocol", "username", "password", "alive")} for r in passing]
         JOB.logline(f"Handshake done: {len(passing):,} real proxies, {failed_n:,} rejected ({time.time() - t2:.0f}s); "
                     f"{len(cands):,} candidates go to the full check")
-        if JOB.stop_event.is_set():
+        if stopped():
             return 0, 0
-    JOB.set(phase="checking", done=0, total=len(cands), alive=0,
-            message=f"Checking {len(cands):,} proxies with {len(judges)} judges (own IP {own_ip})")
-    JOB.logline(f"Check started: {len(cands):,} candidates, concurrency {SETTINGS['concurrency']}, timeout {SETTINGS['timeout']}s")
+
+    # ---- stage 3: full check (judge, anonymity, content verification, HTTPS)
     t_check = time.time()
+    JOB.set(phase="checking", done=0, total=len(cands), alive=0, message=f"Checking {len(cands):,} proxies with {len(judges)} judges (own IP {own_ip})")
+    JOB.logline(f"Check started: {len(cands):,} candidates, concurrency {SETTINGS['concurrency']}, timeout {SETTINGS['timeout']}s")
+    alive_n = 0
 
-    def prog(done, total, alive):
-        JOB.set(done=done, total=total, alive=alive,
-                message=f"Checked {done:,}/{total:,} — {alive:,} alive")
-
-    def flush(batch):
+    def on_check(batch):
+        nonlocal alive_n
+        alive_n += sum(1 for r in batch if r.get("alive"))
         db.save_check_results(batch)
+        JOB.set(alive=alive_n)
 
-    done, alive = await check_many(cands, judges, own_ip, concurrency=SETTINGS["concurrency"], timeout=SETTINGS["timeout"],
-                                   https_check=SETTINGS["https_check"], progress=prog, stop_event=JOB.stop_event, flush=flush)
+    done, _ = await run_stage("check", cands, int(SETTINGS["concurrency"]), float(SETTINGS["timeout"]),
+                              extra={"judges": judges, "own_ip": own_ip, "https_check": bool(SETTINGS["https_check"])},
+                              progress=lambda d, t: JOB.set(done=d, total=t, message=f"Checked {d:,}/{t:,} — {alive_n:,} alive"),
+                              on_results=on_check, stop_event=JOB.stop_event)
+    if run_stage.last_errors:
+        JOB.logline("Check worker problems: " + "; ".join(run_stage.last_errors[:3]))
+    alive = alive_n
     JOB.logline(f"Full check finished: {done:,} checked, {alive:,} alive ({time.time() - t_check:.0f}s; whole pass {time.time() - started:.0f}s)")
-    if SETTINGS["geo"] and not JOB.stop_event.is_set():
+    if SETTINGS["geo"] and not stopped():
         ips = await asyncio.to_thread(db.alive_ips_missing_geo)
         if ips:
             JOB.set(phase="geolocating", done=0, total=len(ips), message=f"Geolocating {len(ips):,} alive IPs…")
@@ -568,7 +608,7 @@ async def api_check_custom(req: CustomReq):
     if req.save:
         db.add_custom(entries)
     results = []
-    await check_many(entries, judges, own_ip, concurrency=min(SETTINGS["concurrency"], 300), timeout=SETTINGS["timeout"],
+    await check_many(entries, judges, own_ip, concurrency=min(SETTINGS["concurrency"], 150), timeout=SETTINGS["timeout"],
                      https_check=SETTINGS["https_check"], flush=lambda b: results.extend(b), flush_every=50, retries=1)
     if req.save:
         db.save_check_results(results)
@@ -599,7 +639,7 @@ async def api_test_many(req: ManyReq):
         raise HTTPException(503, "no judge reachable")
     JOB.set(own_ip=own_ip, judges=[j["url"] for j in judges])
     results = []
-    await check_many(items, judges, own_ip, concurrency=min(SETTINGS["concurrency"], 300), timeout=SETTINGS["timeout"],
+    await check_many(items, judges, own_ip, concurrency=min(SETTINGS["concurrency"], 150), timeout=SETTINGS["timeout"],
                      https_check=SETTINGS["https_check"], flush=lambda b: results.extend(b), flush_every=50, retries=2)
     db.save_check_results(results)
     return {"total": len(results), "alive": sum(r["alive"] for r in results), "results": results}

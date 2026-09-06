@@ -33,7 +33,10 @@ Then open http://127.0.0.1:8765
 - `app.py` – FastAPI backend, job runner, scheduler, REST API
 - `sources.py` – source registry (~180 URLs) and parsers
 - `fetcher.py` – concurrent downloader / merger
-- `checker.py` – proxy tester (aiohttp + aiohttp-socks)
+- `checker.py` – proxy tester (aiohttp + aiohttp-socks), TCP/handshake probes
+- `worker.py` / `runner.py` – the three check stages run in parallel worker processes (8 by default); the server itself stays on the selector event loop and never does mass probing
+- `gateway.py` – local rotating proxy gateway
+- `private.py` – account providers (Webshare)
 - `geo.py` – ip-api.com batch geolocation
 - `db.py` – SQLite schema and queries (`proxies.db`)
 - `static/index.html` – the dashboard (Overview with charts, Proxies workbench, Sources health, Tools, Activity, Settings; dark/light)
@@ -86,6 +89,8 @@ last error and the judge used. Click ⓘ on any row to see all of them; CSV/JSON
 - **Copy** – click any proxy address to copy `protocol://ip:port`; the ⧉ button copies bare `ip:port`; "Copy visible" copies the whole page; the detail dialog copies the full JSON.
 
 ## Notes
+
+- **Why worker processes?** On Windows / CPython 3.10 the default Proactor event loop corrupted the heap under hundreds of thousands of cancelled connection attempts (random attribute errors, then a hard crash). The server therefore runs on the selector loop and all probing happens in short-lived worker processes, each with at most 200 sockets. A worker crash only costs that chunk; the server keeps running. Probe sockets are closed with `SO_LINGER=0` so they do not sit in TIME_WAIT (Windows has only 16k ephemeral ports).
 
 - Bulk-dump repos (Tsprnay, SevenworksDev, MuRongPIG, ErcinDedeoglu…) contribute 400k+ mostly dead entries. They stay enabled, but
   the *Max proxies to check per run* setting (default 40 000) plus prioritisation means each run tests the most promising

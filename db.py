@@ -10,11 +10,33 @@ _lock = threading.Lock()
 
 
 def connect():
-    con = sqlite3.connect(DB_PATH, check_same_thread=False)
+    con = sqlite3.connect(DB_PATH, timeout=60)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA synchronous=NORMAL")
+    con.execute("PRAGMA busy_timeout=60000")
     return con
+
+
+_local = threading.local()
+
+
+class _PerThreadConnection:
+    """One sqlite3 connection per thread. Sharing a single connection between the event-loop thread and worker
+    threads (check_same_thread=False) corrupted the heap under load on CPython 3.10: prepared statements are
+    finalised from whichever thread happens to garbage-collect them. Thread-local connections + WAL are safe."""
+
+    def _con(self):
+        con = getattr(_local, "con", None)
+        if con is None:
+            con = _local.con = connect()
+        return con
+
+    def __getattr__(self, name):
+        return getattr(self._con(), name)
+
+
+CON = _PerThreadConnection()
 
 
 def init():
@@ -69,7 +91,7 @@ def init():
     return con
 
 
-CON = init()
+init().close()
 
 
 def upsert_candidates(merged, verified_names):
