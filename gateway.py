@@ -9,6 +9,8 @@ re-verifies pool members and drops the ones that stopped working.
 
 Point any app at http://127.0.0.1:<port> and it gets rotation for free:
     curl -x http://127.0.0.1:8899 https://api.ipify.org
+A SOCKS5 listener on <socks_port> (default 8898) serves the same pool for apps that expect SOCKS:
+    curl -x socks5h://127.0.0.1:8898 https://api.ipify.org
 Bind to 0.0.0.0 to share it on the LAN (set a username/password when you do).
 """
 import asyncio
@@ -43,7 +45,8 @@ def lan_ip():
 class Gateway:
     def __init__(self):
         self.server = None
-        self.cfg = {"port": 8899, "bind": "127.0.0.1", "auth_user": "", "auth_pass": "", "protocol": "", "country": "",
+        self.socks_server = None
+        self.cfg = {"port": 8899, "socks_port": 8898, "bind": "127.0.0.1", "auth_user": "", "auth_pass": "", "protocol": "", "country": "",
                     "https_only": True, "reliable_only": False, "max_latency": 3000, "sticky_sec": 0, "retries": 3,
                     "timeout": 10, "health_interval": 60}
         self.pool = []
@@ -52,7 +55,7 @@ class Gateway:
         self.pstats = {}             # key -> {"ok","fail","ms","last_ok","last_fail","checked"}
         self.pending = {}            # key -> (ok_delta, fail_delta) not yet flushed to the database
         self.sticky = None
-        self.stats = {"running": False, "port": None, "bind": None, "requests": 0, "ok": 0, "failed": 0, "active": 0,
+        self.stats = {"running": False, "port": None, "socks_port": None, "bind": None, "requests": 0, "ok": 0, "failed": 0, "active": 0,
                       "bytes_up": 0, "bytes_down": 0, "started": None, "last_proxy": None, "pool_size": 0,
                       "health_checks": 0, "health_dropped": 0, "lan_ip": None}
         self.events = collections.deque(maxlen=40)
@@ -69,11 +72,18 @@ class Gateway:
         self.refresh_pool(force=True)
         bind = self.cfg["bind"] or "127.0.0.1"
         self.server = await asyncio.start_server(self.handle, bind, int(self.cfg["port"]))
-        self.stats.update(running=True, port=int(self.cfg["port"]), bind=bind, started=time.time(), requests=0, ok=0,
+        sp = int(self.cfg.get("socks_port") or 0)
+        if sp:
+            try:
+                self.socks_server = await asyncio.start_server(self.handle_socks, bind, sp)
+            except OSError as e:
+                self.log(f"SOCKS5 listener could not bind port {sp}: {e}")
+                sp = 0
+        self.stats.update(running=True, port=int(self.cfg["port"]), socks_port=sp or None, bind=bind, started=time.time(), requests=0, ok=0,
                           failed=0, active=0, bytes_up=0, bytes_down=0, last_proxy=None, health_checks=0, health_dropped=0,
                           lan_ip=lan_ip() if bind == "0.0.0.0" else None)
         self.health_task = asyncio.create_task(self.health_loop())
-        self.log(f"listening on {bind}:{self.cfg['port']} with {len(self.pool)} proxies"
+        self.log(f"listening on {bind}:{self.cfg['port']} (HTTP)" + (f" and :{sp} (SOCKS5)" if sp else "") + f" with {len(self.pool)} proxies"
                  + (" (LAN, password protected)" if bind == "0.0.0.0" and self.cfg["auth_user"] else
                     " (LAN, NO PASSWORD - anyone on your network can use it)" if bind == "0.0.0.0" else ""))
 
@@ -88,6 +98,13 @@ class Gateway:
             except Exception:
                 pass
             self.server = None
+        if self.socks_server:
+            self.socks_server.close()
+            try:
+                await asyncio.wait_for(self.socks_server.wait_closed(), 3)
+            except Exception:
+                pass
+            self.socks_server = None
         self.flush_feedback()
         self.stats.update(running=False, active=0)
         self.log("gateway stopped")
@@ -273,41 +290,113 @@ class Gateway:
                 host, port = u.hostname, u.port or 80
                 path = (u.path or "/") + (("?" + u.query) if u.query else "")
                 plain = (first, path, head)
-            ur = uw = None
-            for _ in range(int(self.cfg["retries"])):
-                up = self.pick()
-                if not up:
-                    break
-                try:
-                    # always tunnel (CONNECT / SOCKS) - that is what the checker verified the upstream for;
-                    # many free HTTP proxies refuse absolute-URI requests but accept CONNECT to port 80
-                    ur, uw, auth = await self.open_upstream(up, host, port)
-                    hdr = self._rewrite_head(head, plain[1], "") if plain else None
-                    break
-                except Exception as e:  # noqa
-                    self.record(up, False)
-                    self.log(f"{self._key(up)} failed for {host}: {str(e)[:60]}")
-                    ur = uw = None
+            up, ur, uw = await self._connect_with_retries(host, port)
             if not uw:
                 self.stats["failed"] += 1
                 writer.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
                 await writer.drain()
                 return
-            self.stats["last_proxy"] = self._key(up)
             if plain:
-                uw.write(hdr)
+                uw.write(self._rewrite_head(head, plain[1], ""))
             else:
                 writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
-            conn["expect_tls"] = (plain is None and port == 443)
-            await asyncio.gather(self._pipe(reader, uw, "up", conn), self._pipe(ur, writer, "down", conn, expect_http=bool(plain)))
-            # post-tunnel verdict: the client sent data but nothing came back -> the upstream is broken
-            if conn["down"] == 0 and (conn["up"] > 0 or plain) or conn.get("bad_http"):
-                self.stats["failed"] += 1
+            await self._relay(up, reader, writer, ur, uw, host, port, conn, plain_http=bool(plain))
+        except Exception:
+            pass
+        finally:
+            self.stats["active"] -= 1
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    async def _connect_with_retries(self, host, port):
+        """Pick a live upstream and open a tunnel to host:port through it, trying up to cfg.retries proxies.
+        Always tunnels (CONNECT / SOCKS) - that is what the checker verified the upstream for; many free HTTP
+        proxies refuse absolute-URI requests but accept CONNECT to port 80. Returns (proxy, reader, writer)."""
+        up = None
+        for _ in range(int(self.cfg["retries"])):
+            up = self.pick()
+            if not up:
+                break
+            try:
+                ur, uw, _ = await self.open_upstream(up, host, port)
+                self.stats["last_proxy"] = self._key(up)
+                return up, ur, uw
+            except Exception as e:  # noqa
                 self.record(up, False)
-                self.log(f"{self._key(up)} opened but returned nothing for {host}")
+                self.log(f"{self._key(up)} failed for {host}: {str(e)[:60]}")
+        return up, None, None
+
+    async def _relay(self, up, reader, writer, ur, uw, host, port, conn, plain_http=False):
+        """Pipe both directions until either side closes, then judge the upstream by what came back."""
+        conn["expect_tls"] = (not plain_http and port == 443)
+        await asyncio.gather(self._pipe(reader, uw, "up", conn), self._pipe(ur, writer, "down", conn, expect_http=plain_http))
+        # post-tunnel verdict: the client sent data but nothing came back -> the upstream is broken
+        if conn["down"] == 0 and (conn["up"] > 0 or plain_http) or conn.get("bad_http"):
+            self.stats["failed"] += 1
+            self.record(up, False)
+            self.log(f"{self._key(up)} opened but returned nothing for {host}")
+        else:
+            self.stats["ok"] += 1
+            self.record(up, True, (time.perf_counter() - conn["t0"]) * 1000)
+
+    # ---------- SOCKS5 listener (RFC 1928, username/password auth RFC 1929, CONNECT only) ----------
+    async def handle_socks(self, reader, writer):
+        self.stats["requests"] += 1
+        self.stats["active"] += 1
+        conn = {"up": 0, "down": 0, "t0": time.perf_counter()}
+        try:
+            ver, n = await asyncio.wait_for(reader.readexactly(2), 15)
+            if ver != 5:
+                return
+            methods = await reader.readexactly(n)
+            if self.cfg["auth_user"]:
+                if 2 not in methods:
+                    writer.write(b"\x05\xff")                   # no acceptable method
+                    await writer.drain()
+                    return
+                writer.write(b"\x05\x02")
+                await writer.drain()
+                aver, ulen = await asyncio.wait_for(reader.readexactly(2), 15)
+                user = await reader.readexactly(ulen)
+                plen = (await reader.readexactly(1))[0]
+                pw = await reader.readexactly(plen)
+                if aver != 1 or user.decode(errors="replace") != self.cfg["auth_user"] or pw.decode(errors="replace") != self.cfg["auth_pass"]:
+                    writer.write(b"\x01\x01")
+                    await writer.drain()
+                    return
+                writer.write(b"\x01\x00")
             else:
-                self.stats["ok"] += 1
-                self.record(up, True, (time.perf_counter() - conn["t0"]) * 1000)
+                writer.write(b"\x05\x00")
+            await writer.drain()
+            ver, cmd, _rsv, atyp = await asyncio.wait_for(reader.readexactly(4), 15)
+            if atyp == 1:
+                host = socket.inet_ntoa(await reader.readexactly(4))
+            elif atyp == 3:
+                ln = (await reader.readexactly(1))[0]
+                host = (await reader.readexactly(ln)).decode(errors="replace")
+            elif atyp == 4:
+                await reader.readexactly(16)
+                writer.write(b"\x05\x08\x00\x01" + b"\x00" * 6)   # address type not supported (upstreams are IPv4 proxies)
+                await writer.drain()
+                return
+            else:
+                return
+            port = int.from_bytes(await reader.readexactly(2), "big")
+            if cmd != 1:
+                writer.write(b"\x05\x07\x00\x01" + b"\x00" * 6)       # command not supported (no BIND / UDP)
+                await writer.drain()
+                return
+            up, ur, uw = await self._connect_with_retries(host, port)
+            if not uw:
+                self.stats["failed"] += 1
+                writer.write(b"\x05\x01\x00\x01" + b"\x00" * 6)       # general failure
+                await writer.drain()
+                return
+            writer.write(b"\x05\x00\x00\x01" + b"\x00" * 6)
+            await writer.drain()
+            await self._relay(up, reader, writer, ur, uw, host, port, conn)
         except Exception:
             pass
         finally:

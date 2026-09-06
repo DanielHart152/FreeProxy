@@ -41,7 +41,8 @@ DEFAULT_SETTINGS = {
     "prefilter": True, "prefilter_concurrency": 1500, "prefilter_timeout": 2.5,
     "prune_after_fails": 3, "auto_enabled": False, "auto_interval_min": 30, "fetch_timeout": 30,
     "disabled_sources": [], "webshare_api_key": "", "export_dir": "exports",
-    "gateway": {"port": 8899, "bind": "127.0.0.1", "auth_user": "", "auth_pass": "", "protocol": "", "country": "", "https_only": True,
+    "auto_disable_sources": True, "source_min_runs": 5, "auto_disabled": {},
+    "gateway": {"port": 8899, "socks_port": 8898, "autostart": False, "bind": "127.0.0.1", "auth_user": "", "auth_pass": "", "protocol": "", "country": "", "https_only": True,
                 "reliable_only": False, "max_latency": 3000, "sticky_sec": 0, "retries": 3, "timeout": 10, "health_interval": 60},
 }
 VERIFIED_PREFIXES = ("ProxyScrape", "Geonode", "Proxifly", "monosans", "jetkai", "iplocate", "roosterkid", "ShiftyTR",
@@ -134,6 +135,7 @@ async def step_fetch():
 
     results, merged = await fetch_all(srcs, concurrency=25, timeout=SETTINGS["fetch_timeout"], progress=prog)
     db.save_source_stats(results)
+    JOB.last_fetch_results = results
     JOB.set(message=f"Merging {len(merged):,} unique candidates into database…")
     new = await asyncio.to_thread(db.upsert_candidates, merged, VERIFIED_NAMES)
     ok = sum(1 for r in results if not r["error"])
@@ -256,6 +258,15 @@ async def step_check():
             JOB.logline(f"Geolocated {len(ips):,} IPs")
     rel = await asyncio.to_thread(db.update_reliability)
     JOB.logline(f"Reliability updated: {rel:,} proxies reliable over the last 24h")
+    if JOB.state.get("kind") == "full" and getattr(JOB, "last_fetch_results", None):
+        try:
+            off = await asyncio.to_thread(evaluate_sources, JOB.last_fetch_results)
+            JOB.logline(f"Source yield recorded for {len(JOB.last_fetch_results)} sources; {len(off)} switched off")
+            if off:
+                JOB.logline(f"Auto-disabled {len(off)} sources with no live yield: " + ", ".join(off[:6]) + (" …" if len(off) > 6 else ""))
+        except Exception as e:  # noqa
+            JOB.logline(f"Source evaluation failed: {e}")
+        JOB.last_fetch_results = None
     pruned = db.prune_dead(SETTINGS["prune_after_fails"])
     if pruned:
         JOB.logline(f"Pruned {pruned:,} proxies dead for {SETTINGS['prune_after_fails']}+ consecutive checks")
@@ -332,9 +343,54 @@ async def run_pipeline(kind):
         JOB.set(running=False, kind=None)
 
 
+AUTO_OFF_RETRY_SEC = 24 * 3600
+
+
+def auto_disabled_ids():
+    """Sources switched off automatically; entries expire after 24h so the source is fetched again and
+    re-evaluated from a clean yield history."""
+    ad = SETTINGS.get("auto_disabled") or {}
+    now = time.time()
+    expired = [k for k, v in ad.items() if now - float(v.get("since", 0)) > AUTO_OFF_RETRY_SEC]
+    if expired:
+        for k in expired:
+            ad.pop(k, None)
+        db.clear_source_yield(expired)
+        SETTINGS["auto_disabled"] = ad
+        save_settings(SETTINGS)
+    return set(ad)
+
+
 def enabled_sources():
-    dis = set(SETTINGS.get("disabled_sources", []))
+    dis = set(SETTINGS.get("disabled_sources", [])) | auto_disabled_ids()
     return [s for s in all_sources() if s["id"] not in dis]
+
+
+def evaluate_sources(fetch_results):
+    """After a full run: record each fetched source's parsed count and live contribution, then switch off
+    sources that produced no live proxy (or failed to fetch) in each of the last `source_min_runs` fetches."""
+    contrib = db.source_alive_contrib()
+    names = {s["id"]: s["name"] for s in all_sources()}
+    rows = [(r["id"], 0 if r["error"] else (r["count"] or 0), contrib.get(names.get(r["id"], r["name"]), 0)) for r in fetch_results]
+    db.record_source_yield(rows)
+    if not SETTINGS.get("auto_disable_sources"):
+        return []
+    n = max(2, int(SETTINGS.get("source_min_runs", 5)))
+    hist = db.source_yield_history(n)
+    ad = SETTINGS.get("auto_disabled") or {}
+    off = []
+    for sid, runs in hist.items():
+        if sid in ad or sid not in names:
+            continue
+        last = runs[:n]
+        if all(live == 0 for _, live in last):
+            reason = "fetch failed" if all(p == 0 for p, _ in last) else "no live proxies"
+            ad[sid] = {"since": time.time(), "reason": f"{reason} in the last {n} fetches", "runs": n}
+            off.append(names[sid])
+    if off:
+        SETTINGS["auto_disabled"] = ad
+        save_settings(SETTINGS)
+    return off
 
 
 def start_job(kind):
@@ -359,7 +415,7 @@ async def scheduler():
             start_job("full")
 
 
-LAST_AUTO = {"t": time.time()}
+LAST_AUTO = {"t": (db.last_run_finished() or 0) if SETTINGS.get("auto_enabled") else time.time()}
 
 
 @app.on_event("startup")
@@ -374,6 +430,13 @@ async def _startup():
 
     loop.set_exception_handler(quiet)
     asyncio.create_task(scheduler())
+    g = dict(DEFAULT_SETTINGS["gateway"]); g.update(SETTINGS.get("gateway") or {})
+    if g.get("autostart"):
+        try:
+            await GATEWAY.start(db.pool_for_gateway, g, db.gateway_feedback)
+            JOB.logline(f"Gateway auto-started on {g['bind']}:{g['port']}")
+        except Exception as e:  # noqa
+            JOB.logline(f"Gateway autostart failed: {e}")
 
 
 @app.on_event("shutdown")
@@ -445,6 +508,7 @@ def api_sources():
     stats = {r["id"]: r for r in db.source_rows()}
     contrib = db.source_alive_contrib()
     dis = set(SETTINGS.get("disabled_sources", []))
+    auto = SETTINGS.get("auto_disabled") or {}
     out = []
     if "webshare" in stats:
         st = stats["webshare"]
@@ -462,7 +526,8 @@ def api_sources():
                     "alive_contrib": 0, "verified": False, "meta": True})
     for s in all_sources():
         st = stats.get(s["id"], {})
-        out.append({**s, "enabled": s["id"] not in dis, "last_count": st.get("last_count"), "last_error": st.get("last_error"),
+        out.append({**s, "enabled": s["id"] not in dis and s["id"] not in auto, "auto_off": auto.get(s["id"], {}).get("reason"),
+                    "last_count": st.get("last_count"), "last_error": st.get("last_error"),
                     "last_ms": st.get("last_ms"), "last_fetch": st.get("last_fetch"), "ok_runs": st.get("ok_runs", 0),
                     "fail_runs": st.get("fail_runs", 0), "alive_contrib": contrib.get(s["name"], 0),
                     "verified": s["name"] in VERIFIED_NAMES})
@@ -479,6 +544,9 @@ def api_toggle(req: ToggleReq):
     dis = set(SETTINGS.get("disabled_sources", []))
     (dis.discard if req.enabled else dis.add)(req.id)
     SETTINGS["disabled_sources"] = sorted(dis)
+    if req.enabled and req.id in (SETTINGS.get("auto_disabled") or {}):
+        SETTINGS["auto_disabled"].pop(req.id, None)
+        db.clear_source_yield([req.id])
     save_settings(SETTINGS)
     return {"ok": True}
 
@@ -506,6 +574,8 @@ def api_settings(body: dict):
             g = dict(DEFAULT_SETTINGS["gateway"]); g.update(SETTINGS.get("gateway") or {})
             v = {kk: vv for kk, vv in v.items() if not (kk == "auth_pass" and vv == "")}   # empty password = keep current
             g.update(v); SETTINGS["gateway"] = g
+        elif k == "auto_disabled":
+            continue
         elif k in DEFAULT_SETTINGS and k != "disabled_sources":
             SETTINGS[k] = type(DEFAULT_SETTINGS[k])(v) if not isinstance(DEFAULT_SETTINGS[k], bool) else bool(v)
     SETTINGS["concurrency"] = max(10, min(2000, SETTINGS["concurrency"]))
@@ -660,6 +730,7 @@ async def api_gateway_start(req: GatewayReq):
     g.update({kk: vv for kk, vv in (req.cfg or {}).items() if not (kk == "auth_pass" and vv == "")})
     if g.get("bind") == "0.0.0.0" and not (g.get("auth_user") and g.get("auth_pass")):
         JOB.logline("Gateway bound to LAN without a password")
+    g["autostart"] = True
     SETTINGS["gateway"] = g; save_settings(SETTINGS)
     try:
         await GATEWAY.start(db.pool_for_gateway, g, db.gateway_feedback)
@@ -671,6 +742,9 @@ async def api_gateway_start(req: GatewayReq):
 @app.post("/api/gateway/stop")
 async def api_gateway_stop():
     await GATEWAY.stop()
+    g = dict(DEFAULT_SETTINGS["gateway"]); g.update(SETTINGS.get("gateway") or {})
+    g["autostart"] = False
+    SETTINGS["gateway"] = g; save_settings(SETTINGS)
     return GATEWAY.snapshot()
 
 

@@ -59,6 +59,10 @@ def init():
         last_count INTEGER, last_error TEXT, last_ms INTEGER, last_fetch REAL,
         ok_runs INTEGER DEFAULT 0, fail_runs INTEGER DEFAULT 0, alive_contrib INTEGER DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS source_yield (
+        id TEXT NOT NULL, ts REAL NOT NULL, parsed INTEGER, live INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_yield ON source_yield(id, ts);
     CREATE TABLE IF NOT EXISTS runs (
         id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, started REAL, finished REAL,
         fetched INTEGER, new_proxies INTEGER, checked INTEGER, alive INTEGER, notes TEXT
@@ -103,7 +107,7 @@ def upsert_candidates(merged, verified_names):
         cur = CON.cursor()
         cur.execute("BEGIN")
         cur.execute("DELETE FROM dead_cache WHERE until < ?", (now,))
-        dead = set(cur.execute("SELECT ip, port FROM dead_cache").fetchall())
+        dead = {(r[0], r[1]) for r in cur.execute("SELECT ip, port FROM dead_cache")}   # plain tuples: sqlite3.Row never equals a tuple
         for (ip, port, proto), rec in merged.items():
             if (ip, port) in dead:
                 skipped += 1          # quarantined: proved dead recently, do not re-add from bulk dumps
@@ -389,6 +393,37 @@ def export_rows(protocol=None, alive_only=True, https_only=False, anonymity=None
 def source_rows():
     with _lock:
         return [dict(r) for r in CON.execute("SELECT * FROM source_stats ORDER BY last_count DESC")]
+
+
+def record_source_yield(rows):
+    """rows: [(source_id, parsed, live)] after a full run; keeps the last 30 entries per source."""
+    now = time.time()
+    with _lock:
+        CON.executemany("INSERT INTO source_yield (id, ts, parsed, live) VALUES (?,?,?,?)", [(i, now, p, l) for i, p, l in rows])
+        CON.execute("""DELETE FROM source_yield WHERE rowid IN (
+                         SELECT rowid FROM (SELECT rowid, row_number() OVER (PARTITION BY id ORDER BY ts DESC) rn FROM source_yield) WHERE rn > 30)""")
+        CON.commit()
+
+
+def source_yield_history(min_runs=5):
+    """{source_id: [(parsed, live), ...] newest first} for sources with at least min_runs recorded runs."""
+    out = {}
+    with _lock:
+        for sid, parsed, live in CON.execute("SELECT id, parsed, live FROM source_yield ORDER BY ts DESC"):
+            out.setdefault(sid, []).append((parsed or 0, live or 0))
+    return {k: v for k, v in out.items() if len(v) >= min_runs}
+
+
+def clear_source_yield(ids):
+    with _lock:
+        CON.executemany("DELETE FROM source_yield WHERE id=?", [(i,) for i in ids])
+        CON.commit()
+
+
+def last_run_finished():
+    with _lock:
+        r = CON.execute("SELECT MAX(finished) FROM runs WHERE kind IN ('full','check') AND checked>0").fetchone()
+    return r[0] if r and r[0] else None
 
 
 def source_alive_contrib():
