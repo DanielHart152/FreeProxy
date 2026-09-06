@@ -14,10 +14,10 @@ from pydantic import BaseModel
 
 import db
 from checker import check_many, check_one, get_own_ip, probe_judges
-from fetcher import fetch_all
+from fetcher import fetch_all, expand_meta
 from geo import geolocate
 from private import fetch_webshare
-from sources import SOURCES, parse_text_auth, norm_proto
+from sources import SOURCES, META_SOURCES, parse_text_auth, norm_proto
 
 ROOT = Path(__file__).parent
 SETTINGS_PATH = ROOT / "settings.json"
@@ -51,6 +51,31 @@ def save_settings(s):
 SETTINGS = load_settings()
 app = FastAPI(title="Free Proxy Automator")
 
+DISCOVERED_PATH = ROOT / "discovered.json"
+DISCOVERED = []          # sources found inside meta sources (persisted so they show after restart)
+if DISCOVERED_PATH.exists():
+    try:
+        DISCOVERED = json.loads(DISCOVERED_PATH.read_text())
+    except Exception:
+        DISCOVERED = []
+
+
+def all_sources():
+    return SOURCES + DISCOVERED
+
+
+JUDGE_CACHE = {"t": 0, "judges": []}
+
+
+async def get_judges(max_age=600):
+    """Probe judges in parallel, cached for 10 minutes so ad-hoc tests start instantly."""
+    if time.time() - JUDGE_CACHE["t"] < max_age and JUDGE_CACHE["judges"]:
+        return JUDGE_CACHE["judges"]
+    js = await probe_judges()
+    if js:
+        JUDGE_CACHE.update(t=time.time(), judges=js)
+    return js
+
 
 class Job:
     def __init__(self):
@@ -72,8 +97,19 @@ JOB = Job()
 
 async def step_fetch():
     started = time.time()
-    JOB.set(phase="fetching", done=0, total=len(enabled_sources()), alive=0, message="Fetching sources…")
+    JOB.set(phase="fetching", done=0, total=0, alive=0, message="Expanding source lists…")
+    global DISCOVERED
+    found, report = await expand_meta(META_SOURCES, SOURCES, SETTINGS["fetch_timeout"])
+    if found or not DISCOVERED:
+        known = {d["id"] for d in DISCOVERED}
+        DISCOVERED = DISCOVERED + [d for d in found if d["id"] not in known]
+        DISCOVERED_PATH.write_text(json.dumps(DISCOVERED, indent=1))
+    for r in report:
+        JOB.logline(f"Meta {r['name']}: " + (f"error {r['error']}" if r["error"] else f"{r['count']} list URLs, {r.get('new', 0)} new"))
+    db.save_source_stats([{"id": "meta_" + r["name"].replace(" ", "_"), "name": r["name"], "url": next(m["url"] for m in META_SOURCES if m["name"] == r["name"]),
+                           "group": "meta", "protocol": "mixed", "count": r["count"], "error": r["error"], "ms": 0} for r in report])
     srcs = enabled_sources()
+    JOB.set(total=len(srcs), message="Fetching sources…")
 
     def prog(done, total, name, count, err):
         JOB.set(done=done, total=total, message=f"{name}: {'ERR ' + err if err else str(count) + ' proxies'}")
@@ -104,7 +140,7 @@ async def step_check():
     started = time.time()
     JOB.set(phase="preparing", message="Detecting own IP and judges…")
     own_ip = await get_own_ip()
-    judges = await probe_judges()
+    judges = await get_judges(max_age=0)
     JOB.set(own_ip=own_ip, judges=[j["url"] for j in judges])
     if not judges:
         JOB.logline("No proxy judge reachable - cannot check proxies")
@@ -163,7 +199,7 @@ async def run_pipeline(kind):
 
 def enabled_sources():
     dis = set(SETTINGS.get("disabled_sources", []))
-    return [s for s in SOURCES if s["id"] not in dis]
+    return [s for s in all_sources() if s["id"] not in dis]
 
 
 def start_job(kind):
@@ -216,7 +252,7 @@ def api_state():
     contrib = sorted(db.source_alive_contrib().items(), key=lambda x: -x[1])[:10]
     return {"job": JOB.state, "stats": db.stats(), "settings": safe, "log": list(JOB.log)[-80:],
             "top_sources": [{"name": k, "n": v} for k, v in contrib],
-            "sources_configured": len(SOURCES), "sources_enabled": len(enabled_sources())}
+            "sources_configured": len(all_sources()), "sources_enabled": len(enabled_sources())}
 
 
 class RunReq(BaseModel):
@@ -265,7 +301,14 @@ def api_sources():
                     "last_error": st.get("last_error"), "last_ms": st.get("last_ms"), "last_fetch": st.get("last_fetch"),
                     "ok_runs": st.get("ok_runs", 0), "fail_runs": st.get("fail_runs", 0), "alive_contrib": contrib.get("Webshare (account)", 0),
                     "verified": True})
-    for s in SOURCES:
+    for m in META_SOURCES:
+        sid = "meta_" + m["name"].replace(" ", "_")
+        st = stats.get(sid, {})
+        out.append({"id": sid, "name": m["name"], "url": m["url"], "group": "meta", "protocol": m["protocol"], "parser": "url list",
+                    "enabled": True, "last_count": st.get("last_count"), "last_error": st.get("last_error"), "last_ms": None,
+                    "last_fetch": st.get("last_fetch"), "ok_runs": st.get("ok_runs", 0), "fail_runs": st.get("fail_runs", 0),
+                    "alive_contrib": 0, "verified": False, "meta": True})
+    for s in all_sources():
         st = stats.get(s["id"], {})
         out.append({**s, "enabled": s["id"] not in dis, "last_count": st.get("last_count"), "last_error": st.get("last_error"),
                     "last_ms": st.get("last_ms"), "last_fetch": st.get("last_fetch"), "ok_runs": st.get("ok_runs", 0),
@@ -296,7 +339,7 @@ class BulkToggleReq(BaseModel):
 @app.post("/api/sources/toggle_group")
 def api_toggle_group(req: BulkToggleReq):
     dis = set(SETTINGS.get("disabled_sources", []))
-    for s in SOURCES:
+    for s in all_sources():
         if req.group in (None, "", "all") or s["group"] == req.group:
             (dis.discard if req.enabled else dis.add)(s["id"])
     SETTINGS["disabled_sources"] = sorted(dis)
@@ -352,16 +395,9 @@ class TestReq(BaseModel):
 async def api_test_one(req: TestReq):
     if req.protocol not in ("http", "socks4", "socks5"):
         raise HTTPException(400, "bad protocol")
-    judges = JOB.state.get("judges")
-    own_ip = JOB.state.get("own_ip")
-    if not judges:
-        own_ip = await get_own_ip()
-        jl = await probe_judges()
-        JOB.set(own_ip=own_ip, judges=[j["url"] for j in jl])
-        judges_full = jl
-    else:
-        from checker import JUDGES
-        judges_full = [j for j in JUDGES if j["url"] in judges]
+    own_ip = JOB.state.get("own_ip") or await get_own_ip()
+    judges_full = await get_judges()
+    JOB.set(own_ip=own_ip, judges=[j["url"] for j in judges_full])
     if not judges_full:
         raise HTTPException(503, "no judge reachable")
     stored = db.get_proxy(req.ip, req.port, req.protocol) or {}
@@ -413,7 +449,7 @@ async def api_check_custom(req: CustomReq):
     if not entries:
         raise HTTPException(400, "no ip:port entries found")
     own_ip = JOB.state.get("own_ip") or await get_own_ip()
-    judges = await probe_judges()
+    judges = await get_judges()
     if not judges:
         raise HTTPException(503, "no judge reachable")
     JOB.set(own_ip=own_ip, judges=[j["url"] for j in judges])
@@ -446,7 +482,7 @@ async def api_test_many(req: ManyReq):
     if not items:
         raise HTTPException(400, "nothing to test")
     own_ip = JOB.state.get("own_ip") or await get_own_ip()
-    judges = await probe_judges()
+    judges = await get_judges()
     if not judges:
         raise HTTPException(503, "no judge reachable")
     JOB.set(own_ip=own_ip, judges=[j["url"] for j in judges])

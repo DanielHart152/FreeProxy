@@ -283,7 +283,7 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
       <div class="stat-row" id="srcStats"></div>
       <div class="toolbar">
         <input class="search" id="sSearch" placeholder="Search source name or URL…" oninput="renderSources()">
-        <div class="chips" id="sGroupChips"><span class="chip on" data-v="">All</span><span class="chip" data-v="account">Account</span><span class="chip" data-v="api">API</span><span class="chip" data-v="web">Web lists</span><span class="chip" data-v="github">GitHub</span></div>
+        <div class="chips" id="sGroupChips"><span class="chip on" data-v="">All</span><span class="chip" data-v="account">Account</span><span class="chip" data-v="api">API</span><span class="chip" data-v="web">Web lists</span><span class="chip" data-v="github">GitHub</span><span class="chip" data-v="discovered">Discovered</span><span class="chip" data-v="meta">Meta lists</span></div>
         <div class="chips" id="sStateChips"><span class="chip on" data-v="">Any state</span><span class="chip" data-v="ok">Healthy</span><span class="chip" data-v="err">Failing</span><span class="chip" data-v="off">Disabled</span></div>
         <span class="grow"></span>
         <button class="btn sm" onclick="toggleGroup(true)">Enable shown</button><button class="btn sm" onclick="toggleGroup(false)">Disable shown</button><button class="btn sm ghost" onclick="loadSources()">↻</button>
@@ -301,10 +301,9 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
           <div class="toolbar" style="margin-top:8px">
             <select id="customProto"><option value="auto">Protocol: auto</option><option value="http">HTTP</option><option value="socks4">SOCKS4</option><option value="socks5">SOCKS5</option></select>
             <label class="switch"><input type="checkbox" id="customSave" checked><span class="sw"></span>Save to database</label>
-            <span class="grow"></span><span id="customSummary" class="dim"></span>
+            <span class="grow"></span><span id="customHint" class="muted"></span>
             <button class="btn primary" id="customBtn" onclick="checkCustom()">Test list</button>
           </div>
-          <div class="tblwrap" style="max-height:340px"><table><thead><tr><th>Proto</th><th>Proxy</th><th>Result</th><th>Latency</th><th>Anon</th><th>HTTPS</th><th>Exit IP</th><th></th></tr></thead><tbody id="customTable"><tr><td colspan="8" class="empty">Results appear here</td></tr></tbody></table></div>
         </div>
         <div class="card">
           <h3>Pick random live proxies</h3>
@@ -317,7 +316,7 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
             <button class="btn" onclick="getRandom()">Pick</button>
           </div>
           <textarea id="randomOut" readonly style="min-height:130px" placeholder="Picked proxies appear here"></textarea>
-          <div class="toolbar" style="margin-top:8px"><button class="btn sm" onclick="copyText($('randomOut').value)">Copy</button><span class="muted">API:</span><span class="mono dim" id="randomUrl">/api/random?format=txt</span></div>
+          <div class="toolbar" style="margin-top:8px"><button class="btn sm" onclick="copyText($('randomOut').value)">Copy</button><button class="btn sm primary" onclick="testPicked()">Test picked now</button><span class="muted">API:</span><span class="mono dim" id="randomUrl">/api/random?format=txt</span></div>
           <div class="sect">Use from code</div>
           <div class="muted" style="line-height:1.8;font-size:12.5px">
             <div>Python: <span class="mono">requests.get(url, proxies={"http": p, "https": p})</span></div>
@@ -326,6 +325,8 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
           </div>
         </div>
       </div>
+      <div class="card" style="margin-top:14px"><h3>Test results <span id="customSummary" class="dim" style="font-weight:500"></span></h3>
+        <div class="tblwrap" style="max-height:60vh"><table><thead><tr><th>Proto</th><th>Proxy</th><th>Result</th><th>Latency</th><th>Anonymity</th><th>HTTPS</th><th>Exit IP</th><th>Judge</th><th></th></tr></thead><tbody id="customTable"><tr><td colspan="9" class="empty">Paste a list above or pick proxies, then press Test.</td></tr></tbody></table></div></div>
     </div></section>
 
     <!-- ================= ACTIVITY ================= -->
@@ -564,8 +565,8 @@ function renderSources(){
   const rows=sources.filter(s=>(!g||s.group===g)&&(!q||s.name.toLowerCase().includes(q)||s.url.toLowerCase().includes(q))&&(!st||(st==='ok'&&s.enabled&&s.last_fetch&&!s.last_error)||(st==='err'&&s.enabled&&s.last_error)||(st==='off'&&!s.enabled)));
   const maxC=Math.max(...sources.map(s=>s.alive_contrib||0),1);
   $('stable').innerHTML=rows.map(s=>{const y=s.last_count?100*(s.alive_contrib||0)/s.last_count:null;return `<tr style="${s.enabled?'':'opacity:.5'}">
-    <td><input type="checkbox" ${s.enabled?'checked':''} ${s.group==='account'?'disabled':''} onchange="toggleSource('${s.id}',this.checked)"></td>
-    <td class="ell" style="max-width:280px"><a href="${esc(s.url)}" target="_blank" title="${esc(s.url)}">${esc(s.name)}</a>${s.verified?' <span class="muted" title="upstream list is live-checked">★</span>':''}</td>
+    <td><input type="checkbox" ${s.enabled?'checked':''} ${s.group==='account'||s.meta?'disabled':''} onchange="toggleSource('${s.id}',this.checked)"></td>
+    <td class="ell" style="max-width:300px"><a href="${esc(s.url)}" target="_blank" title="${esc(s.url)}${s.via?'\nfound via '+esc(s.via):''}">${esc(s.name)}</a>${s.verified?' <span class="muted" title="upstream list is live-checked">★</span>':''}${s.meta?' <span class="muted" title="a list of other proxy-list URLs; each URL becomes a Discovered source">↳ list of lists</span>':''}${s.via?' <span class="muted" title="found via '+esc(s.via)+'">↳</span>':''}</td>
     <td><span class="tag neutral">${s.group}</span></td><td>${s.protocol==='mixed'?'<span class="muted">mixed</span>':tagP(s.protocol)}</td>
     <td>${s.last_count!=null?n(s.last_count):'—'}</td>
     <td><span class="meter"><i style="width:${100*(s.alive_contrib||0)/maxC}%"></i></span>${n(s.alive_contrib||0)}</td>
@@ -578,12 +579,19 @@ async function toggleGroup(enabled){await post('/api/sources/toggle_group',{grou
 
 /* ---------------- tools ---------------- */
 async function checkCustom(){
-  const btn=$('customBtn');btn.disabled=true;btn.textContent='Testing…';$('customSummary').textContent='';
-  try{const d=await post('/api/check_custom',{text:$('customList').value,protocol:$('customProto').value,save:$('customSave').checked});
+  const text=$('customList').value.trim();if(!text){toast('Paste at least one proxy first');return}
+  const lines=text.split('\n').filter(l=>l.trim()).length,tmo=state?state.settings.timeout:8;
+  const btn=$('customBtn');btn.disabled=true;btn.textContent='Testing…';
+  $('customSummary').textContent='';$('customHint').textContent=`testing ${lines} proxies, up to ~${Math.ceil(tmo*3)} s for dead ones`;
+  $('customTable').innerHTML='<tr><td colspan="9" class="empty">Testing… each proxy is tried through up to 3 judges before being called dead.</td></tr>';
+  try{const d=await post('/api/check_custom',{text,protocol:$('customProto').value,save:$('customSave').checked});
     $('customSummary').innerHTML=`<b class="ok">${d.alive}</b> alive of ${d.total}`;
-    $('customTable').innerHTML=d.results.map(r=>`<tr><td>${tagP(r.protocol)}</td><td class="mono">${r.ip}:${r.port}${authTag(r)}</td><td>${r.alive?'<span class="ok">alive</span>':'<span class="bad">'+esc(r.error||'dead')+'</span>'}</td><td class="lat">${r.latency_ms!=null?r.latency_ms+' ms':'—'}</td><td>${r.anonymity?tagA(r.anonymity):'—'}</td><td>${r.https_ok==null?'—':r.https_ok?'<span class="ok">✓</span>':'<span class="bad">✗</span>'}</td><td class="mono dim">${r.exit_ip||'—'}</td><td><span class="copy" data-u="${esc(purl(r))}" onclick="copyText(this.dataset.u)">⧉</span></td></tr>`).join('');
-  }catch(e){toast(e.message)}btn.disabled=false;btn.textContent='Test list';
+    $('customTable').innerHTML=d.results.map(r=>`<tr><td>${tagP(r.protocol)}</td><td><span class="mono click" data-u="${esc(purl(r))}" onclick="copyText(this.dataset.u)">${r.ip}:${r.port}</span>${authTag(r)}</td><td>${r.alive?'<span class="tag elite">● alive</span>':'<span class="tag transparent" title="'+esc(r.error||'')+'">● '+esc((r.error||'dead').slice(0,40))+'</span>'}</td><td><span class="lat ${r.latency_ms!=null?latCls(r.latency_ms):'muted'}">${r.latency_ms!=null?`<i style="--w:${Math.min(100,r.latency_ms/40)}%"></i>${r.latency_ms} ms`:'—'}</span></td><td>${r.anonymity?tagA(r.anonymity):'<span class="muted">—</span>'}</td><td>${r.https_ok==null?'<span class="muted">—</span>':r.https_ok?'<span class="ok">✓</span>':'<span class="bad">✗</span>'}</td><td class="mono dim">${r.exit_ip||'—'}</td><td class="muted">${esc((r.judge||'').replace(/^https?:\/\//,'').split('/')[0])}</td><td><span class="copy" data-u="${esc(purl(r))}" onclick="copyText(this.dataset.u)">⧉</span></td></tr>`).join('');
+    toast(`${d.alive} of ${d.total} alive`);
+  }catch(e){toast('Test failed: '+e.message);$('customTable').innerHTML='<tr><td colspan="9" class="empty bad">'+esc(e.message)+'</td></tr>'}
+  btn.disabled=false;btn.textContent='Test list';$('customHint').textContent='';
 }
+function testPicked(){const v=$('randomOut').value.trim();if(!v||v.startsWith('(')){toast('Pick some proxies first');return}$('customList').value=v;$('customProto').value='auto';checkCustom()}
 async function getRandom(){const p=new URLSearchParams();if($('rProto').value)p.set('protocol',$('rProto').value);if($('rCountry').value)p.set('country',$('rCountry').value);if($('rHttps').checked)p.set('https','1');if($('rLat').value)p.set('max_latency',$('rLat').value);p.set('n',$('rN').value);$('randomUrl').textContent='/api/random?'+p+'&format=txt';const rows=await api('/api/random?'+p);$('randomOut').value=rows.map(purl).join('\n')||'(no live proxy matches)'}
 
 /* ---------------- settings ---------------- */

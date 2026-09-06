@@ -6,3 +6,4 @@ proxies.db-wal
 settings.json
 server.log
 *.log
+discovered.json

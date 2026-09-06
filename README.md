@@ -74,4 +74,5 @@ last error and the judge used. Click ⓘ on any row to see all of them; CSV/JSON
   the *Max proxies to check per run* setting (default 40 000) plus prioritisation means each run tests the most promising
   candidates first. Set it to 0 to test everything (roughly an hour per full pass at concurrency 400).
 - Adding a source is one line in `sources.py`. Sources that fail show their error on the Sources tab.
+- **Meta sources** (`META_SOURCES` in `sources.py`, currently the gfpcom `sources/*.txt` files) are lists of *other* proxy-list URLs. Every fetch expands them: each URL that is not already a known source becomes a *Discovered* source (persisted in `discovered.json`, can be disabled like any other). GitHub URL variants are normalised so the same file is never fetched twice.
 - Public proxies are run by strangers: never send credentials or personal data through them.

@@ -268,7 +268,7 @@ def build_sources():
     for page in range(1, 6):
         S.append(_S(f"Geonode API p{page}",
                     f"https://proxylist.geonode.com/api/proxy-list?limit=500&page={page}&sort_by=lastChecked&sort_desc=true",
-                    "mixed", "geonode_json", "api"))
+                    "mixed", "geonode_json", "api", allow_empty=page > 2))
     for p in ("http", "https", "socks4", "socks5"):
         S.append(_S(f"Proxy-List.download {p}", f"https://www.proxy-list.download/api/v1/get?type={p}",
                     norm_proto(p), "text", "api"))
@@ -316,7 +316,6 @@ def build_sources():
     G += [("TheSpeedX", _gh("TheSpeedX/PROXY-List", "master", f"{p}.txt"), p) for p in PROTOCOLS]
     G += [("clarketm", _gh("clarketm/proxy-list", "master", "proxy-list-raw.txt"), "http")]
     G += [("hookzof", _gh("hookzof/socks5_list", "master", "proxy.txt"), "socks5")]
-    G += [("gfpcom", _gh("gfpcom/free-proxy-list", "main", f"sources/{p}.txt"), p) for p in PROTOCOLS]
     G += [("proxyscrape mirror", _gh("proxyscrape/free-proxy-list", "main", "proxies/all/data.txt"), "mixed")]
     G += [("proxifly mirror", _gh("proxifly/free-proxy-list", "main", "proxies/all/data.txt"), "mixed")]
     G += [("dinoz0rg", _gh("dinoz0rg/proxy-list", "main", f"checked_proxies/{p}.txt"), p) for p in PROTOCOLS]
@@ -372,3 +371,53 @@ def build_sources():
 
 
 SOURCES = build_sources()
+
+# ---------------- meta sources: files that list OTHER proxy-list URLs ----------------
+META_SOURCES = [
+    {"name": "gfpcom sources http", "url": _gh("gfpcom/free-proxy-list", "main", "sources/http.txt"), "protocol": "http"},
+    {"name": "gfpcom sources socks4", "url": _gh("gfpcom/free-proxy-list", "main", "sources/socks4.txt"), "protocol": "socks4"},
+    {"name": "gfpcom sources socks5", "url": _gh("gfpcom/free-proxy-list", "main", "sources/socks5.txt"), "protocol": "socks5"},
+]
+
+_GH_RAW_RE = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/raw/(?:refs/heads/)?([^/]+)/(.+)$")
+_RAW_REFS_RE = re.compile(r"^https?://raw\.githubusercontent\.com/([^/]+)/([^/]+)/refs/heads/([^/]+)/(.+)$")
+
+
+def normalize_url(u):
+    """Canonical form so the same file reached by different GitHub URL styles is one source."""
+    u = u.strip().split(",")[0].strip()          # gfpcom appends ',,SpaceURL' style format hints
+    m = _GH_RAW_RE.match(u)
+    if m:
+        u = f"https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}/{m.group(3)}/{m.group(4)}"
+    m = _RAW_REFS_RE.match(u)
+    if m:
+        u = f"https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}/{m.group(3)}/{m.group(4)}"
+    return u.rstrip("/")
+
+
+def source_key(u):
+    return normalize_url(u).split("?")[0].lower()
+
+
+def parse_url_list(body):
+    out = []
+    for line in body.splitlines():
+        line = line.strip()
+        if line.startswith(("http://", "https://")):
+            out.append(normalize_url(line))
+    return list(dict.fromkeys(out))
+
+
+def discovered_source(url, protocol, via):
+    """Build a source dict for a URL found inside a meta source."""
+    import hashlib
+    key = source_key(url)
+    sid = "m" + hashlib.sha1(key.encode()).hexdigest()[:10]
+    parts = key.split("/")
+    if "raw.githubusercontent.com" in key and len(parts) >= 7:
+        name = f"{parts[3]}/{parts[4]} {'/'.join(parts[6:])}"
+    else:
+        name = key.replace("https://", "").replace("http://", "")
+    if len(name) > 60:
+        name = name[:57] + "…"
+    return {"id": sid, "name": name, "url": url, "protocol": protocol, "parser": "text", "group": "discovered", "via": via}

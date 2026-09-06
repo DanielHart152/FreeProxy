@@ -38,18 +38,19 @@ async def get_own_ip():
 
 
 async def probe_judges():
-    """Return judges that answer directly and contain the expected marker."""
-    good = []
+    """Return judges that answer directly and contain the expected marker (probed in parallel)."""
+    async def one(s, j):
+        try:
+            t0 = time.perf_counter()
+            async with s.get(j["url"], timeout=aiohttp.ClientTimeout(total=8), headers={"User-Agent": UA}) as r:
+                body = await r.text()
+            if (j["kind"] == "azenv" and "REMOTE_ADDR" in body) or (j["kind"] == "httpbin" and '"origin"' in body):
+                return {**j, "ms": int((time.perf_counter() - t0) * 1000)}
+        except Exception:
+            return None
     async with aiohttp.ClientSession() as s:
-        for j in JUDGES:
-            try:
-                t0 = time.perf_counter()
-                async with s.get(j["url"], timeout=aiohttp.ClientTimeout(total=8), headers={"User-Agent": UA}) as r:
-                    body = await r.text()
-                if (j["kind"] == "azenv" and "REMOTE_ADDR" in body) or (j["kind"] == "httpbin" and '"origin"' in body):
-                    good.append({**j, "ms": int((time.perf_counter() - t0) * 1000)})
-            except Exception:
-                continue
+        res = await asyncio.gather(*(one(s, j) for j in JUDGES))
+    good = [r for r in res if r]
     good.sort(key=lambda x: x["ms"])
     return good
 

@@ -4,7 +4,7 @@ import time
 
 import aiohttp
 
-from sources import PARSERS, norm_proto
+from sources import PARSERS, norm_proto, parse_url_list, discovered_source, source_key
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
@@ -37,9 +37,40 @@ async def fetch_source(session, src, sem, timeout=25):
         else:
             p = norm_proto(proto, default) if proto else default
         resolved.append((ip, port, p, cc))
-    if not resolved:
+    if not resolved and not src.get("allow_empty"):
         return src, [], "no proxies parsed", int((time.perf_counter() - t0) * 1000)
     return src, resolved, None, int((time.perf_counter() - t0) * 1000)
+
+
+async def expand_meta(meta_sources, known_sources, timeout=25):
+    """Fetch meta files (lists of proxy-list URLs) and return new source dicts not already known.
+    Returns (discovered, report) where report = [{name, count, error}]."""
+    known = {source_key(s["url"]) for s in known_sources}
+    discovered, report, seen = [], [], set()
+    connector = aiohttp.TCPConnector(limit=10, ssl=False)
+    async with aiohttp.ClientSession(connector=connector) as session:
+        for m in meta_sources:
+            try:
+                async with session.get(m["url"], timeout=aiohttp.ClientTimeout(total=timeout),
+                                       headers={"User-Agent": UA}, ssl=False) as resp:
+                    if resp.status != 200:
+                        report.append({"name": m["name"], "count": 0, "error": f"HTTP {resp.status}"})
+                        continue
+                    body = await resp.text(errors="replace")
+            except Exception as e:  # noqa
+                report.append({"name": m["name"], "count": 0, "error": f"{type(e).__name__}: {str(e)[:100]}"})
+                continue
+            urls = parse_url_list(body)
+            added = 0
+            for u in urls:
+                k = source_key(u)
+                if k in known or k in seen:
+                    continue
+                seen.add(k)
+                discovered.append(discovered_source(u, m["protocol"], m["name"]))
+                added += 1
+            report.append({"name": m["name"], "count": len(urls), "new": added, "error": None})
+    return discovered, report
 
 
 async def fetch_all(sources, concurrency=20, timeout=25, progress=None):
