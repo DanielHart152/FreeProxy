@@ -78,9 +78,9 @@ def upsert_candidates(merged, verified_names):
     new = skipped = 0
     with _lock:
         cur = CON.cursor()
+        cur.execute("BEGIN")
         cur.execute("DELETE FROM dead_cache WHERE until < ?", (now,))
         dead = set(cur.execute("SELECT ip, port FROM dead_cache").fetchall())
-        cur.execute("BEGIN")
         for (ip, port, proto), rec in merged.items():
             if (ip, port) in dead:
                 skipped += 1          # quarantined: proved dead recently, do not re-add from bulk dumps
