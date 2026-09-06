@@ -13,6 +13,7 @@ workers in parallel and tails the output files for progress. Each output line is
 import asyncio
 import json
 import sys
+import zlib
 
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
@@ -55,9 +56,10 @@ async def main():
                     emit({**it, "ok": ok})
                 else:
                     r = await checker.check_one(it["ip"], it["port"], it["protocol"], extra["judges"], extra.get("own_ip"),
-                                                timeout, extra.get("https_check", True), hash(it["ip"]) & 0xFFFF,
+                                                timeout, extra.get("https_check", True),
+                                                zlib.crc32(f'{it["ip"]}:{it["port"]}'.encode()) & 0xFFFF,   # stable across runs (hash() is per-process)
                                                 it.get("username"), it.get("password"),
-                                                retries=1 if it.get("alive") else 0)
+                                                retries=max(0, len(extra["judges"]) - 1))                  # every candidate gets every judge
                     emit(r)
             except Exception as e:  # noqa - never let one item kill the worker
                 emit({"ip": it.get("ip"), "port": it.get("port"), "protocol": it.get("protocol"), "error": f"worker: {type(e).__name__}", "alive": False, "ok": False, "open": False})

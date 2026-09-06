@@ -5,6 +5,7 @@ import re
 import socket
 import struct
 import time
+import zlib
 
 import aiohttp
 from aiohttp_socks import ProxyConnector, ProxyType
@@ -407,8 +408,8 @@ async def check_many(candidates, judges, own_ip, concurrency=400, timeout=8, htt
             ip, port, proto = cand[:3]
             user, pw = (cand[3], cand[4]) if len(cand) >= 5 else (None, None)
             was_alive = bool(cand[5]) if len(cand) >= 6 else True
-            rt = retries if retries is not None else (1 if was_alive else 0)
-            r = await check_one(ip, port, proto, judges, own_ip, timeout, https_check, i, user, pw, retries=rt)
+            rt = retries if retries is not None else max(0, len(judges) - 1)
+            r = await check_one(ip, port, proto, judges, own_ip, timeout, https_check, zlib.crc32(f"{ip}:{port}".encode()) & 0xFFFF, user, pw, retries=rt)
             async with lock:
                 done += 1
                 alive += int(r["alive"])

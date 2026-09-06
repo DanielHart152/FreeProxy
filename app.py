@@ -229,10 +229,13 @@ async def step_check():
     JOB.logline(f"Check started: {len(cands):,} candidates, concurrency {SETTINGS['concurrency']}, timeout {SETTINGS['timeout']}s")
     alive_n = 0
 
+    graced_n = 0
+
     def on_check(batch):
-        nonlocal alive_n
+        nonlocal alive_n, graced_n
         alive_n += sum(1 for r in batch if r.get("alive"))
         db.save_check_results(batch)
+        graced_n += getattr(db.save_check_results, "last_graced", 0)
         JOB.set(alive=alive_n)
 
     done, _ = await run_stage("check", cands, int(SETTINGS["concurrency"]), float(SETTINGS["timeout"]),
@@ -241,8 +244,10 @@ async def step_check():
                               on_results=on_check, stop_event=JOB.stop_event)
     if run_stage.last_errors:
         JOB.logline("Check worker problems: " + "; ".join(run_stage.last_errors[:3]))
-    alive = alive_n
-    JOB.logline(f"Full check finished: {done:,} checked, {alive:,} alive ({time.time() - t_check:.0f}s; whole pass {time.time() - started:.0f}s)")
+    alive = alive_n + graced_n
+    JOB.logline(f"Full check finished: {done:,} checked, {alive_n:,} alive"
+                + (f" + {graced_n:,} kept as degraded (timed out once after passing last run)" if graced_n else "")
+                + f" ({time.time() - t_check:.0f}s; whole pass {time.time() - started:.0f}s)")
     if SETTINGS["geo"] and not stopped():
         ips = await asyncio.to_thread(db.alive_ips_missing_geo)
         if ips:

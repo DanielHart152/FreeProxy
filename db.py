@@ -83,7 +83,8 @@ def init():
                      ("timezone", "TEXT"), ("judge", "TEXT"), ("username", "TEXT"), ("password", "TEXT"),
                      ("speed_kbps", "INTEGER"), ("speed_ts", "REAL"), ("verified", "INTEGER"),
                      ("uptime_24h", "REAL"), ("checks_24h", "INTEGER"), ("alive_since", "REAL"),
-                     ("reliable", "INTEGER DEFAULT 0"), ("gw_ok", "INTEGER DEFAULT 0"), ("gw_fail", "INTEGER DEFAULT 0")):
+                     ("reliable", "INTEGER DEFAULT 0"), ("gw_ok", "INTEGER DEFAULT 0"), ("gw_fail", "INTEGER DEFAULT 0"),
+                     ("degraded", "INTEGER DEFAULT 0")):
         if col not in cols:
             con.execute(f"ALTER TABLE proxies ADD COLUMN {col} {typ}")
     con.execute("UPDATE proxies SET check_count = ok_count + fail_count WHERE check_count = 0 AND last_checked IS NOT NULL")
@@ -158,7 +159,7 @@ def mark_tcp_dead(pairs):
     with _lock:
         CON.executemany("""UPDATE proxies SET last_checked=?, alive=0, latency_ms=NULL, exit_ip=NULL, anonymity=NULL,
                            https_ok=NULL, error='tcp: port closed or filtered', fail_count=fail_count+1, check_count=check_count+1
-                           WHERE ip=? AND port=?""", [(now, ip, port) for ip, port in pairs])
+                           WHERE ip=? AND port=? AND +alive=0""", [(now, ip, port) for ip, port in pairs])
         CON.commit()
 
 
@@ -177,23 +178,39 @@ def save_check_results(rows):
     now = time.time()
     with _lock:
         # history: keep every result for proxies that were alive before or are alive now (dead->dead is noise)
-        was_alive = {}
+        was_alive, prev_fail = {}, {}
         keys = [(r["ip"], r["port"], r["protocol"]) for r in rows]
         for i in range(0, len(keys), 400):
             chunk = keys[i:i + 400]
             q = " OR ".join(["(ip=? AND port=? AND protocol=?)"] * len(chunk))
-            for row in CON.execute(f"SELECT ip, port, protocol, alive FROM proxies WHERE {q}", [x for k in chunk for x in k]):
+            for row in CON.execute(f"SELECT ip, port, protocol, alive, fail_count FROM proxies WHERE {q}", [x for k in chunk for x in k]):
                 was_alive[(row[0], row[1], row[2])] = row[3]
+                prev_fail[(row[0], row[1], row[2])] = row[4] or 0
+
+        def graced(r):
+            """Grace rule: a proxy that passed last time and now fails only by timeout stays in the live list
+            as 'degraded' for one run - free proxies swing under load minute to minute. A second failure in a row,
+            or any non-timeout failure, marks it dead as usual. History still records the real result."""
+            k = (r["ip"], r["port"], r["protocol"])
+            return (not r["alive"] and was_alive.get(k) and prev_fail.get(k, 0) == 0
+                    and (r.get("error") or "").startswith("timeout"))
+
         CON.executemany("INSERT INTO checks (ip, port, protocol, ts, alive, latency_ms) VALUES (?,?,?,?,?,?)",
                         [(r["ip"], r["port"], r["protocol"], now, int(r["alive"]), r.get("latency_ms")) for r in rows
                          if r["alive"] or was_alive.get((r["ip"], r["port"], r["protocol"]))])
+        normal = [r for r in rows if not graced(r)]
+        grace = [r for r in rows if graced(r)]
         CON.executemany("""UPDATE proxies SET last_checked=?, alive=?, latency_ms=?, exit_ip=?, anonymity=?, https_ok=?, error=?, judge=?, verified=?,
-                           fail_count = CASE WHEN ? THEN 0 ELSE fail_count+1 END,
+                           degraded=0, fail_count = CASE WHEN ? THEN 0 ELSE fail_count+1 END,
                            ok_count = ok_count + ?, check_count = check_count + 1
                            WHERE ip=? AND port=? AND protocol=?""",
                         [(now, int(r["alive"]), r.get("latency_ms"), r.get("exit_ip"), r.get("anonymity"), r.get("https_ok"),
-                          r.get("error"), r.get("judge"), r.get("verified"), int(r["alive"]), int(r["alive"]), r["ip"], r["port"], r["protocol"]) for r in rows])
+                          r.get("error"), r.get("judge"), r.get("verified"), int(r["alive"]), int(r["alive"]), r["ip"], r["port"], r["protocol"]) for r in normal])
+        CON.executemany("""UPDATE proxies SET last_checked=?, degraded=1, error=?, judge=?,
+                           fail_count=fail_count+1, check_count=check_count+1 WHERE ip=? AND port=? AND protocol=?""",
+                        [(now, "degraded: " + (r.get("error") or "timeout") + " - kept from last run", r.get("judge"), r["ip"], r["port"], r["protocol"]) for r in grace])
         CON.commit()
+        save_check_results.last_graced = len(grace)
 
 
 def update_reliability(window_h=24, min_checks=3, min_uptime=0.9, min_age_h=20, retention_days=7):
@@ -306,13 +323,14 @@ def stats():
         reliable = c("SELECT COUNT(*) FROM proxies WHERE reliable=1").fetchone()[0]
         hist_rows = c("SELECT COUNT(*) FROM checks").fetchone()[0]
         quarantined = c("SELECT COUNT(*) FROM dead_cache").fetchone()[0]
+        degraded = c("SELECT COUNT(*) FROM proxies WHERE alive=1 AND degraded=1").fetchone()[0]
         src_ok = c("SELECT COUNT(*) FROM source_stats WHERE last_error IS NULL").fetchone()[0]
         src_total = c("SELECT COUNT(*) FROM source_stats").fetchone()[0]
     return {"total": total, "alive": alive, "checked": checked, "by_protocol": by_proto, "by_anonymity": by_anon,
             "https_ok": https_ok, "countries": countries, "median_latency": median, "runs": last_runs,
             "sources_ok": src_ok, "sources_total": src_total, "latency_hist": hist, "proto_https": proto_https,
             "by_type": by_type, "fast": fast, "with_auth": with_auth, "unchecked": unchecked, "reliable": reliable,
-            "history_rows": hist_rows, "quarantined": quarantined}
+            "history_rows": hist_rows, "quarantined": quarantined, "degraded": degraded}
 
 
 def query_proxies(protocol=None, alive=None, anonymity=None, country=None, https_only=False, search=None,
