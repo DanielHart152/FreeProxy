@@ -162,6 +162,12 @@ tbody tr:last-child td{border-bottom:0}
 .field label{display:block;font-weight:600;font-size:12.5px;margin-bottom:6px}
 .field .hint{color:var(--text-3);font-size:12px;margin-top:6px;line-height:1.45}
 .field>input{width:100%}
+.field label.switch{display:inline-flex;font-weight:500;margin:0;font-size:13px}
+.gw-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px}
+.gw-stats div{background:var(--surface-2);border-radius:10px;padding:8px 10px}
+.gw-stats .k{font-size:10.5px;color:var(--text-3);text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.gw-stats .v{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px}
+.shield{color:var(--good);font-size:11px;margin-left:3px;cursor:help}
 .log{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace;font-size:12px;max-height:420px;overflow:auto}
 .log div{padding:5px 0;border-bottom:1px dashed var(--border);display:flex;gap:12px}.log .t{color:var(--text-3);flex:none}
 textarea{width:100%;min-height:170px;font-family:"JetBrains Mono",ui-monospace,Consolas,monospace;font-size:12px;resize:vertical}
@@ -253,7 +259,7 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
           <div class="menu" id="expMenu"><a onclick="exportAs('txt')">TXT <small>protocol://ip:port per line, current filters</small></a><a onclick="exportAs('json')">JSON <small>all properties</small></a><a onclick="exportAs('csv')">CSV <small>all properties</small></a><a onclick="copyVisible()">Copy this page <small>to clipboard</small></a></div></div>
       </div>
       <div class="bulk" id="bulk"><b id="bulkN">0</b>&nbsp;selected <span class="grow"></span>
-        <button class="btn sm" onclick="bulkCopy()">Copy</button><button class="btn sm" onclick="bulkDownload()">Download TXT</button><button class="btn sm" onclick="bulkTest()">Re-test</button><button class="btn sm ghost" onclick="clearSel()">Clear</button></div>
+        <button class="btn sm" onclick="bulkCopy()">Copy</button><button class="btn sm" onclick="bulkDownload()">Download TXT</button><button class="btn sm" onclick="bulkTest()">Re-test</button><button class="btn sm" onclick="bulkSpeed()">Speed test</button><button class="btn sm" onclick="bulkTarget()">Check a site</button><button class="btn sm ghost" onclick="clearSel()">Clear</button></div>
       <div class="tblwrap">
         <table id="ptab">
           <thead><tr>
@@ -293,6 +299,34 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
 
     <!-- ================= TOOLS ================= -->
     <section class="page" id="page-tools"><div class="wrap">
+      <div class="card" style="margin-bottom:14px">
+        <h3>Local rotating gateway <span id="gwState" class="tag neutral">stopped</span></h3>
+        <div class="muted" style="margin-bottom:10px;font-size:12.5px">One address for all your apps. Every connection to <span class="mono" id="gwAddr">http://127.0.0.1:8899</span> is forwarded through a different live proxy from the pool, with automatic retry on failures. Works for HTTP and HTTPS (CONNECT).</div>
+        <div class="toolbar">
+          <span class="dim">Port</span> <input type="number" id="gwPort" value="8899" min="1024" max="65535" style="width:84px">
+          <select id="gwProto"><option value="">Any protocol</option><option value="http">HTTP</option><option value="socks4">SOCKS4</option><option value="socks5">SOCKS5</option></select>
+          <input id="gwCountry" placeholder="CC" style="width:58px" maxlength="2">
+          <label class="switch"><input type="checkbox" id="gwHttps" checked><span class="sw"></span>HTTPS-capable only</label>
+          <input type="number" id="gwLat" placeholder="≤ ms" style="width:84px" value="3000">
+          <span class="dim" title="keep the same proxy for N seconds (0 = new proxy per connection)">Sticky</span> <input type="number" id="gwSticky" value="0" min="0" style="width:66px"> <span class="dim">s</span>
+          <span class="grow"></span>
+          <button class="btn primary" id="gwStart" onclick="gwStart()">Start gateway</button><button class="btn danger" id="gwStop" onclick="gwStop()" disabled>Stop</button>
+        </div>
+        <div class="gw-stats" id="gwStats"></div>
+        <div class="toolbar" style="margin-top:10px"><span class="muted">Try it:</span><span class="mono dim" id="gwCurl">curl -x http://127.0.0.1:8899 https://api.ipify.org</span><button class="btn xs" onclick="copyText($('gwCurl').textContent)">⧉</button><span class="grow"></span><span class="muted" style="font-size:12px">Python: <span class="mono">proxies={"http":"http://127.0.0.1:8899","https":"http://127.0.0.1:8899"}</span></span></div>
+        <div class="log" id="gwLog" style="max-height:120px;margin-top:8px"></div>
+      </div>
+      <div class="card" style="margin-bottom:14px">
+        <h3>Check a target site through proxies <span id="tgSummary" class="dim" style="font-weight:500"></span></h3>
+        <div class="toolbar">
+          <input id="tgUrl" placeholder="https://www.example.com/page" style="min-width:320px" value="https://www.google.com">
+          <select id="tgMode"><option value="random">Random live proxies</option><option value="selected">Selected on Proxies page</option></select>
+          <input type="number" id="tgN" value="10" min="1" max="100" style="width:66px">
+          <select id="tgProto"><option value="">Any protocol</option><option value="http">HTTP</option><option value="socks4">SOCKS4</option><option value="socks5">SOCKS5</option></select>
+          <span class="grow"></span><button class="btn primary" id="tgBtn" onclick="targetCheck()">Check target</button>
+        </div>
+        <div class="tblwrap" style="max-height:320px"><table><thead><tr><th>Proto</th><th>Proxy</th><th>Country</th><th>Status</th><th>Time</th><th>Size</th><th>Page title</th><th></th></tr></thead><tbody id="tgTable"><tr><td colspan="8" class="empty">See which proxies can actually open the site you care about, and how fast.</td></tr></tbody></table></div>
+      </div>
       <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(440px,1fr))">
         <div class="card">
           <h3>Test your own proxy list</h3>
@@ -349,6 +383,7 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
           <div style="margin:6px 0"><label class="switch"><input type="checkbox" id="cfg_https_check"><span class="sw"></span>Test HTTPS (CONNECT) on live proxies</label></div>
           <div style="margin:6px 0"><label class="switch"><input type="checkbox" id="cfg_geo"><span class="sw"></span>Geolocate live proxies (ip-api.com)</label></div></div>
         <div class="card field"><label>Webshare API key <span class="muted" style="font-weight:400">optional</span></label><input type="password" id="cfg_webshare_api_key" placeholder="paste key from dashboard.webshare.io/userapi/keys" autocomplete="off"><div class="hint">Webshare's free plan gives 10 authenticated datacenter proxies (HTTP + SOCKS5, 1 GB/month). With a key they are pulled into every fetch with credentials. Type <b>clear</b> to remove a saved key.</div></div>
+        <div class="card field"><label>Export directory</label><input type="text" id="cfg_export_dir" placeholder="exports"><div class="hint">After every check run the live proxies are written here as <span class="mono">live_all.txt</span>, per-protocol lists, <span class="mono">live_https_capable.txt</span>, <span class="mono">live_elite_fast.txt</span>, <span class="mono">live.json</span> and a <span class="mono">proxychains.conf</span>. Relative paths are inside the app folder. Leave empty to disable. <a onclick="exportNow()" style="cursor:pointer">Write now</a></div></div>
         <div class="card field"><label>Actions</label>
           <div class="toolbar"><button class="btn primary" onclick="saveSettings()">Save settings</button><button class="btn" onclick="prune()">Prune dead now</button><button class="btn danger" onclick="clearDb()">Clear database</button></div>
           <div class="hint">Shortcuts: <kbd>r</kbd> run pipeline · <kbd>/</kbd> search · <kbd>1</kbd>–<kbd>6</kbd> pages · <kbd>Esc</kbd> close</div></div>
@@ -427,7 +462,7 @@ async function poll(){
   const runRow=(r,withId)=>`<tr>${withId?`<td class="muted">${r.id}</td>`:''}<td><span class="tag neutral">${r.kind}</span></td><td>${new Date(r.started*1000).toLocaleString()}</td><td>${fmtDur(r.finished-r.started)}</td><td>${n(r.fetched)}</td><td>${n(r.new_proxies)}</td><td>${n(r.checked)}</td><td class="ok">${n(r.alive)}</td><td>${r.checked?(100*r.alive/r.checked).toFixed(1)+'%':'—'}</td><td class="muted">${esc(r.notes)}</td></tr>`;
   $('runs').innerHTML=(s.runs||[]).map(r=>runRow(r,true)).join('')||'<tr><td colspan="10" class="empty">No runs yet</td></tr>';
   $('runsMini').innerHTML=(s.runs||[]).slice(0,5).map(r=>runRow(r,false)).join('')||'<tr><td colspan="9" class="empty">No runs yet — press <b>Run pipeline</b> to start.</td></tr>';
-  fillSettings(cfg);
+  fillSettings(cfg);renderGateway(state.gateway,cfg.gateway);
   const now=Date.now();
   if(j.running&&$('fLive').checked&&now-lastTableRefresh>5000&&$('page-proxies').classList.contains('active')){lastTableRefresh=now;loadProxies(true)}
   if(lastRunning&&!j.running){loadProxies(true);if($('page-sources').classList.contains('active'))loadSources();toast(j.message||'Job finished')}
@@ -512,7 +547,7 @@ async function loadProxies(silent){
   $('ptable').innerHTML=d.rows.map(r=>{const k=key(r);return `<tr class="${sel.has(k)?'sel':''}" data-k="${k}">
     <td><input type="checkbox" ${sel.has(k)?'checked':''} onchange="toggleSel('${k}',this.checked)"></td>
     <td>${tagP(r.protocol)}</td>
-    <td><span class="mono click" data-u="${esc(purl(r))}" onclick="openDetail('${r.ip}',${r.port},'${r.protocol}')">${r.ip}:${r.port}</span> <span class="copy" title="Copy ${esc(purl(r))}" onclick="copyText(this.parentNode.querySelector('.mono').dataset.u)">⧉</span>${authTag(r)}</td>
+    <td><span class="mono click" data-u="${esc(purl(r))}" onclick="openDetail('${r.ip}',${r.port},'${r.protocol}')">${r.ip}:${r.port}</span> <span class="copy" title="Copy ${esc(purl(r))}" onclick="copyText(this.parentNode.querySelector('.mono').dataset.u)">⧉</span>${r.verified===1?'<span class="shield" title="content verified: really fetches what you ask for">✓</span>':''}${authTag(r)}</td>
     <td><span class="lat ${r.latency_ms!=null?latCls(r.latency_ms):'muted'}">${r.latency_ms!=null?`<i style="--w:${Math.min(100,r.latency_ms/40)}%"></i>${r.latency_ms} ms`:'—'}</span></td>
     <td>${r.anonymity?tagA(r.anonymity):'<span class="muted">—</span>'}</td>
     <td>${r.https_ok==null?'<span class="muted">—</span>':r.https_ok?'<span class="ok">✓</span>':'<span class="bad">✗</span>'}</td>
@@ -547,7 +582,7 @@ async function openDetail(ip,port,protocol){
   $('dTitle').innerHTML=`${tagP(r.protocol)} <span class="mono" style="font-size:14px;font-weight:600">${r.ip}:${r.port}</span> ${r.alive?'<span class="tag elite">● Live</span>':'<span class="tag transparent">● Dead</span>'}`;
   const kv=rows=>`<div class="kv">${rows.map(([k,v])=>`<div class="k">${k}</div><div class="v">${v}</div>`).join('')}</div>`;
   $('dBody').innerHTML=
-    `<div class="sect">Connection</div>`+kv([['Proxy URL',`<span class="mono">${esc(purl(r))}</span>`],['Credentials',r.username?`<span class="mono">${esc(r.username)} : ${esc(r.password||'')}</span>`:'<span class="muted">none — open proxy</span>'],['Latency',r.latency_ms!=null?`<span class="${latCls(r.latency_ms)}">${r.latency_ms} ms</span>`:'—'],['Anonymity',tagA(r.anonymity)],['HTTPS CONNECT',r.https_ok==null?'<span class="muted">not tested</span>':r.https_ok?'<span class="ok">works</span>':'<span class="bad">fails</span>'],['Exit IP',r.exit_ip?`<span class="mono">${r.exit_ip}</span>${r.exit_ip!==r.ip?' <span class="muted">differs from proxy IP</span>':''}`:'—'],['Judge used',esc(r.judge||'—')]])+
+    `<div class="sect">Connection</div>`+kv([['Proxy URL',`<span class="mono">${esc(purl(r))}</span>`],['Credentials',r.username?`<span class="mono">${esc(r.username)} : ${esc(r.password||'')}</span>`:'<span class="muted">none — open proxy</span>'],['Latency',r.latency_ms!=null?`<span class="${latCls(r.latency_ms)}">${r.latency_ms} ms</span>`:'—'],['Anonymity',tagA(r.anonymity)],['HTTPS CONNECT',r.https_ok==null?'<span class="muted">not tested</span>':r.https_ok?'<span class="ok">works</span>':'<span class="bad">fails</span>'],['Exit IP',r.exit_ip?`<span class="mono">${r.exit_ip}</span>${r.exit_ip!==r.ip?' <span class="muted">differs from proxy IP</span>':''}`:'—'],['Judge used',esc(r.judge||'—')],['Content verified',r.verified===1?'<span class="ok">yes — fetched a known page correctly</span>':r.verified===0?'<span class="warn">not verified</span>':'<span class="muted">—</span>'],['Throughput',r.speed_kbps?`<b>${(r.speed_kbps/1000).toFixed(2)} Mbit/s</b> <span class="muted">${fmtAgo(r.speed_ts)}</span>`:'<span class="muted">not measured</span> <button class="btn xs" onclick="speedOne(\''+r.ip+'\','+r.port+',\''+r.protocol+'\',this)">measure</button>']])+
     `<div class="sect">Network</div>`+kv([['Country',r.country_code?`${r.country_code} · ${esc(r.country||'')}`:'—'],['City',esc(r.city||'—')],['ISP',esc(r.isp||'—')],['ASN',esc(r.asn||'—')],['IP type',typeTag(r)],['Timezone',esc(r.timezone||'—')]])+
     `<div class="sect">Reliability</div>`+kv([['Uptime',r.uptime_pct!=null?`<span class="meter"><i style="width:${r.uptime_pct}%"></i></span>${r.uptime_pct}% <span class="muted">(${r.ok_count} OK / ${r.check_count} checks)</span>`:'—'],['Consecutive failures',r.fail_count],['Last error',esc(r.error||'—')],['First seen',fmtTs(r.first_seen)],['Last seen in a list',fmtTs(r.last_seen)],['Last checked',fmtTs(r.last_checked)],['Priority score',r.score]])+
     `<div class="sect">Listed by ${r.source_count} source${r.source_count===1?'':'s'}</div><div class="dim" style="font-size:12.5px;line-height:1.7">${r.sources.map(esc).join('<br>')}</div>`;
@@ -594,10 +629,40 @@ async function checkCustom(){
 function testPicked(){const v=$('randomOut').value.trim();if(!v||v.startsWith('(')){toast('Pick some proxies first');return}$('customList').value=v;$('customProto').value='auto';checkCustom()}
 async function getRandom(){const p=new URLSearchParams();if($('rProto').value)p.set('protocol',$('rProto').value);if($('rCountry').value)p.set('country',$('rCountry').value);if($('rHttps').checked)p.set('https','1');if($('rLat').value)p.set('max_latency',$('rLat').value);p.set('n',$('rN').value);$('randomUrl').textContent='/api/random?'+p+'&format=txt';const rows=await api('/api/random?'+p);$('randomOut').value=rows.map(purl).join('\n')||'(no live proxy matches)'}
 
+/* ---------------- gateway / target / speed ---------------- */
+let gwFilled=false;
+function renderGateway(g,saved){
+  if(!g)return;if(saved&&!g.running)g={...g,cfg:{...g.cfg,...saved}};
+  $('gwState').className='tag '+(g.running?'elite':'neutral');$('gwState').textContent=g.running?'● running on 127.0.0.1:'+g.port:'stopped';
+  $('gwStart').disabled=g.running;$('gwStop').disabled=!g.running;
+  if(!gwFilled&&g.cfg){gwFilled=true;$('gwPort').value=g.cfg.port;$('gwProto').value=g.cfg.protocol||'';$('gwCountry').value=g.cfg.country||'';$('gwHttps').checked=!!g.cfg.https_only;$('gwLat').value=g.cfg.max_latency||'';$('gwSticky').value=g.cfg.sticky_sec||0}
+  const port=g.running?g.port:$('gwPort').value;$('gwAddr').textContent='http://127.0.0.1:'+port;$('gwCurl').textContent='curl -x http://127.0.0.1:'+port+' https://api.ipify.org';
+  const mb=b=>b>1e6?(b/1e6).toFixed(1)+' MB':b>1e3?(b/1e3).toFixed(0)+' KB':b+' B';
+  $('gwStats').innerHTML=[['Pool',n(g.pool_size)],['Requests',n(g.requests)],['Succeeded',n(g.ok)],['Failed',n(g.failed)],['Active',n(g.active)],['Down',mb(g.bytes_down||0)],['Up',mb(g.bytes_up||0)],['Last proxy',g.last_proxy?g.last_proxy.replace(/^\w+:\/\//,''):'—']].map(k=>`<div><div class="k">${k[0]}</div><div class="v" style="${k[0]==='Last proxy'?'font-size:12px;font-family:JetBrains Mono,monospace':''}">${k[1]}</div></div>`).join('');
+  $('gwLog').innerHTML=(g.events||[]).slice().reverse().map(e=>`<div><span class="t">${new Date(e.t*1000).toLocaleTimeString()}</span><span>${esc(e.msg)}</span></div>`).join('')||'<div class="muted">No events yet</div>';
+}
+async function gwStart(){const cfg={port:+$('gwPort').value,protocol:$('gwProto').value,country:$('gwCountry').value,https_only:$('gwHttps').checked,max_latency:+$('gwLat').value||0,sticky_sec:+$('gwSticky').value||0};try{const g=await post('/api/gateway/start',{cfg});renderGateway(g);toast('Gateway running on 127.0.0.1:'+g.port)}catch(e){toast(e.message)}}
+async function gwStop(){const g=await post('/api/gateway/stop',{});renderGateway(g);toast('Gateway stopped')}
+async function targetCheck(items){
+  const url=$('tgUrl').value.trim();if(!url){toast('Enter a URL');return}
+  const body={url,protocol:$('tgProto').value,n:+$('tgN').value};
+  if(items)body.items=items;else if($('tgMode').value==='selected'){if(!sel.size){toast('Select proxies on the Proxies page first');return}body.items=selItems()}
+  const btn=$('tgBtn');btn.disabled=true;btn.textContent='Checking…';$('tgSummary').textContent='';
+  $('tgTable').innerHTML='<tr><td colspan="8" class="empty">Fetching '+esc(url)+' through '+(body.items?body.items.length:body.n)+' proxies…</td></tr>';
+  try{const d=await post('/api/target_check',body);$('tgSummary').innerHTML=`<b class="ok">${d.ok}</b> of ${d.total} reached <span class="mono">${esc(d.url)}</span>`;
+    $('tgTable').innerHTML=d.results.map(r=>`<tr><td>${tagP(r.protocol)}</td><td><span class="mono click" onclick="copyText('${r.protocol}://${r.ip}:${r.port}')">${r.ip}:${r.port}</span></td><td>${r.country_code||'<span class="muted">—</span>'}</td><td>${r.status==null?'<span class="tag transparent">'+esc((r.error||'failed').slice(0,32))+'</span>':r.status===200?'<span class="tag elite">200 OK</span>':'<span class="tag anonymous">'+r.status+'</span>'}</td><td class="lat">${r.ms!=null?r.ms+' ms':'—'}</td><td class="dim">${r.bytes?(r.bytes/1000).toFixed(0)+' KB':'—'}</td><td class="dim ell" style="max-width:260px">${esc(r.title||'')}</td><td><span class="copy" onclick="copyText('${r.protocol}://${r.ip}:${r.port}')">⧉</span></td></tr>`).join('');
+  }catch(e){toast(e.message);$('tgTable').innerHTML='<tr><td colspan="8" class="empty bad">'+esc(e.message)+'</td></tr>'}
+  btn.disabled=false;btn.textContent='Check target';
+}
+function bulkTarget(){go('tools');$('tgMode').value='selected';setTimeout(()=>targetCheck(selItems()),50)}
+async function bulkSpeed(){const items=selItems().slice(0,30);toast('Measuring throughput of '+items.length+' proxies (≈1 MB each)…');try{const rows=await post('/api/speed',{items});const ok=rows.filter(r=>r.kbps);toast(ok.length+' of '+rows.length+' measured · best '+(ok.length?(Math.max(...ok.map(r=>r.kbps))/1000).toFixed(2)+' Mbit/s':'—'));loadProxies(true)}catch(e){toast(e.message)}}
+async function speedOne(ip,port,protocol,btn){if(btn){btn.disabled=true;btn.textContent='…'}try{const [r]=await post('/api/speed',{items:[{ip,port,protocol}]});toast(r.kbps?`${ip}:${port} → ${(r.kbps/1000).toFixed(2)} Mbit/s`:`${ip}:${port} → ${r.error}`);openDetail(ip,port,protocol)}catch(e){toast(e.message)}}
+async function exportNow(){try{const r=await post('/api/export_now',{});toast(r.dir?`Wrote ${r.files} files to ${r.dir}`:'Export directory is empty')}catch(e){toast(e.message)}}
+
 /* ---------------- settings ---------------- */
 let settingsFilled=false;
-function fillSettings(cfg){if(settingsFilled)return;settingsFilled=true;for(const k of ['concurrency','timeout','max_check','fetch_timeout','prune_after_fails'])$('cfg_'+k).value=cfg[k];$('cfg_https_check').checked=cfg.https_check;$('cfg_geo').checked=cfg.geo;if(cfg.webshare_api_key_set)$('cfg_webshare_api_key').placeholder='key saved ('+cfg.webshare_api_key+') — paste a new one to replace'}
-async function saveSettings(){const b={};for(const k of ['concurrency','timeout','max_check','fetch_timeout','prune_after_fails'])b[k]=+$('cfg_'+k).value;b.https_check=$('cfg_https_check').checked;b.geo=$('cfg_geo').checked;const ws=$('cfg_webshare_api_key').value.trim();if(ws==='clear')b.webshare_api_key='';else if(ws)b.webshare_api_key=ws;await post('/api/settings',b);$('cfg_webshare_api_key').value='';settingsFilled=false;toast('Settings saved');poll()}
+function fillSettings(cfg){if(settingsFilled)return;settingsFilled=true;for(const k of ['concurrency','timeout','max_check','fetch_timeout','prune_after_fails','export_dir'])$('cfg_'+k).value=cfg[k];$('cfg_https_check').checked=cfg.https_check;$('cfg_geo').checked=cfg.geo;if(cfg.webshare_api_key_set)$('cfg_webshare_api_key').placeholder='key saved ('+cfg.webshare_api_key+') — paste a new one to replace'}
+async function saveSettings(){const b={};for(const k of ['concurrency','timeout','max_check','fetch_timeout','prune_after_fails'])b[k]=+$('cfg_'+k).value;b.export_dir=$('cfg_export_dir').value.trim();b.https_check=$('cfg_https_check').checked;b.geo=$('cfg_geo').checked;const ws=$('cfg_webshare_api_key').value.trim();if(ws==='clear')b.webshare_api_key='';else if(ws)b.webshare_api_key=ws;await post('/api/settings',b);$('cfg_webshare_api_key').value='';settingsFilled=false;toast('Settings saved');poll()}
 async function saveAuto(){await post('/api/settings',{auto_enabled:$('autoEnabled').checked,auto_interval_min:+$('autoInterval').value});toast('Auto-run '+($('autoEnabled').checked?'enabled':'disabled'))}
 async function prune(){const r=await post('/api/prune',{});toast('Pruned '+r.pruned+' dead proxies');loadProxies(true)}
 async function clearDb(){if(!confirm('Delete all proxies and run history? Sources and settings are kept.'))return;try{await post('/api/clear',{});toast('Database cleared');loadProxies(true);poll()}catch(e){toast(e.message)}}

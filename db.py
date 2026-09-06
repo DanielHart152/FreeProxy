@@ -49,7 +49,8 @@ def init():
     # migrations for older databases
     cols = {r[1] for r in con.execute("PRAGMA table_info(proxies)")}
     for col, typ in (("asn", "TEXT"), ("hosting", "INTEGER"), ("mobile", "INTEGER"), ("check_count", "INTEGER DEFAULT 0"),
-                     ("timezone", "TEXT"), ("judge", "TEXT"), ("username", "TEXT"), ("password", "TEXT")):
+                     ("timezone", "TEXT"), ("judge", "TEXT"), ("username", "TEXT"), ("password", "TEXT"),
+                     ("speed_kbps", "INTEGER"), ("speed_ts", "REAL"), ("verified", "INTEGER")):
         if col not in cols:
             con.execute(f"ALTER TABLE proxies ADD COLUMN {col} {typ}")
     con.execute("UPDATE proxies SET check_count = ok_count + fail_count WHERE check_count = 0 AND last_checked IS NOT NULL")
@@ -115,12 +116,12 @@ def save_check_results(rows):
     """rows: list of dicts with ip, port, protocol, alive, latency_ms, exit_ip, anonymity, https_ok, error"""
     now = time.time()
     with _lock:
-        CON.executemany("""UPDATE proxies SET last_checked=?, alive=?, latency_ms=?, exit_ip=?, anonymity=?, https_ok=?, error=?, judge=?,
+        CON.executemany("""UPDATE proxies SET last_checked=?, alive=?, latency_ms=?, exit_ip=?, anonymity=?, https_ok=?, error=?, judge=?, verified=?,
                            fail_count = CASE WHEN ? THEN 0 ELSE fail_count+1 END,
                            ok_count = ok_count + ?, check_count = check_count + 1
                            WHERE ip=? AND port=? AND protocol=?""",
                         [(now, int(r["alive"]), r.get("latency_ms"), r.get("exit_ip"), r.get("anonymity"), r.get("https_ok"),
-                          r.get("error"), r.get("judge"), int(r["alive"]), int(r["alive"]), r["ip"], r["port"], r["protocol"]) for r in rows])
+                          r.get("error"), r.get("judge"), r.get("verified"), int(r["alive"]), int(r["alive"]), r["ip"], r["port"], r["protocol"]) for r in rows])
         CON.commit()
 
 
@@ -304,6 +305,17 @@ def add_private(entries, source_name):
                             (ip, port, proto, json.dumps([source_name]), now, now, user, pw, cc))
         CON.commit()
     return len(entries)
+
+
+def save_speed(ip, port, protocol, kbps):
+    with _lock:
+        CON.execute("UPDATE proxies SET speed_kbps=?, speed_ts=? WHERE ip=? AND port=? AND protocol=?", (kbps, time.time(), ip, port, protocol))
+        CON.commit()
+
+
+def pool_for_gateway(cfg):
+    return random_alive(cfg.get("protocol") or None, cfg.get("country") or None, bool(cfg.get("https_only")), None,
+                        int(cfg.get("max_latency") or 0) or None, 500)
 
 
 def get_proxy(ip, port, protocol):

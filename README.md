@@ -64,6 +64,19 @@ last error and the judge used. Click ⓘ on any row to see all of them; CSV/JSON
 
 ## Tools tab
 
+- **Local rotating gateway** – start a plain HTTP proxy on `127.0.0.1:<port>` (default 8899). Every connection is forwarded through a
+  different live proxy (HTTP, SOCKS4 or SOCKS5 upstream, HTTP and HTTPS/CONNECT clients), with retry on failure and temporary
+  penalty for bad upstreams. Filters: protocol, country, HTTPS-capable, max latency, sticky seconds. Use it as
+  `curl -x http://127.0.0.1:8899 https://api.ipify.org` or `proxies={"http":..., "https":...}` in Python.
+- **Check a target site** – fetch any URL through N random live proxies (or your selection) and see status code, time, size and page title.
+- **Speed test** – ~1 MB download through a proxy (drawer "measure" button, or bulk "Speed test" on a selection); stored as `speed_kbps`.
+- **Automatic exports** – after every check run, live proxies are written to the export directory (`exports/` by default):
+  `live_all.txt`, `live_http.txt`, `live_socks4.txt`, `live_socks5.txt`, `live_https_capable.txt`, `live_elite_fast.txt`, `live.json`, `proxychains.conf`.
+- **Content verification** – every live proxy must fetch a tiny known page (`msftconnecttest.com/connecttest.txt`) verbatim. "Echo" honeypots
+  that answer every URL with their own page (they look like a proxy judge and fool naive checkers) are marked `fake proxy` and dead.
+  Verified proxies show a ✓ shield. The HTTPS test verifies the target certificate, so a TLS-intercepting proxy cannot pass it.
+
+
 - **Test your own list** – paste `ip:port` or `socks5://ip:port` lines and get live results immediately (optionally saved to the DB).
 - **Random live proxy** – pick N proxies by protocol / country / HTTPS / latency, with the equivalent API URL for scripts.
 - **Copy** – click any proxy address to copy `protocol://ip:port`; the ⧉ button copies bare `ip:port`; "Copy visible" copies the whole page; the detail dialog copies the full JSON.

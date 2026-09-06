@@ -15,6 +15,10 @@ JUDGES = [
     {"url": "http://proxyjudge.us/azenv.php", "kind": "azenv"},
 ]
 HTTPS_TARGET = "https://api.ipify.org?format=json"
+# Tiny pages with fixed, known content. A real proxy returns them verbatim; an "echo" honeypot, a captive
+# portal or an ad-injecting proxy does not. Checked once per live proxy.
+VERIFY_URLS = [("http://www.msftconnecttest.com/connecttest.txt", "Microsoft Connect Test"),
+               ("http://detectportal.firefox.com/success.txt", "success")]
 OWN_IP_URLS = ["https://api.ipify.org", "https://ifconfig.me/ip", "https://icanhazip.com"]
 
 PROXY_HEADERS = ("HTTP_VIA", "HTTP_X_FORWARDED_FOR", "HTTP_FORWARDED", "HTTP_X_PROXY_ID", "HTTP_PROXY_CONNECTION",
@@ -98,10 +102,12 @@ async def check_one(ip, port, protocol, judges, own_ip, timeout, https_check, ju
 async def _check_once(ip, port, protocol, judges, own_ip, timeout, https_check, judge_idx, username=None, password=None):
     judge = judges[judge_idx % len(judges)]
     res = {"ip": ip, "port": port, "protocol": protocol, "alive": False, "latency_ms": None,
-           "exit_ip": None, "anonymity": None, "https_ok": None, "error": None, "judge": judge["url"]}
+           "exit_ip": None, "anonymity": None, "https_ok": None, "error": None, "judge": judge["url"], "verified": None}
     t0 = time.perf_counter()
     try:
-        connector = ProxyConnector(proxy_type=PTYPE[protocol], host=ip, port=port, rdns=True, ssl=False,
+        # NOTE: ssl left at default so the HTTPS test verifies the target certificate - a proxy that
+        # man-in-the-middles TLS cannot pass it.
+        connector = ProxyConnector(proxy_type=PTYPE[protocol], host=ip, port=port, rdns=True,
                                    username=username or None, password=password or None)
         async with aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=timeout)) as s:
             async with s.get(judge["url"], headers={"User-Agent": UA}, allow_redirects=False) as r:
@@ -114,6 +120,26 @@ async def _check_once(ip, port, protocol, judges, own_ip, timeout, https_check, 
                 res["error"] = "invalid judge response"
                 return res
             res.update(alive=True, latency_ms=int((time.perf_counter() - t0) * 1000), exit_ip=exit_ip, anonymity=anon)
+            # content verification: does the proxy really fetch what we ask for?
+            verdict = None
+            for vurl, expect in VERIFY_URLS:
+                try:
+                    async with s.get(vurl, headers={"User-Agent": UA}, allow_redirects=False,
+                                     timeout=aiohttp.ClientTimeout(total=timeout)) as rv:
+                        vb = (await rv.text(errors="replace")).strip()
+                    if rv.status == 200 and vb == expect:
+                        verdict = True
+                        break
+                    if rv.status == 200:
+                        verdict = False      # got a 200 with the wrong body: echo / hijack / injected page
+                        break
+                except Exception:
+                    continue                 # unreachable -> try the next verify URL
+            if verdict is False:
+                res.update(alive=False, latency_ms=None, exit_ip=None, anonymity=None,
+                           error="fake proxy: returns its own page for every URL", verified=0)
+                return res
+            res["verified"] = 1 if verdict else 0
             if https_check:
                 try:
                     async with s.get(HTTPS_TARGET, headers={"User-Agent": UA},
@@ -130,6 +156,62 @@ async def _check_once(ip, port, protocol, judges, own_ip, timeout, https_check, 
     for k in ("exit_ip", "anonymity"):
         if isinstance(res[k], str):
             res[k] = res[k].encode("utf-8", "replace").decode("utf-8", "replace")
+    return res
+
+
+SPEED_URLS = ["http://cachefly.cachefly.net/1mb.test", "https://cachefly.cachefly.net/1mb.test",
+              "https://speed.cloudflare.com/__down?bytes=1000000", "https://proof.ovh.net/files/1Mb.dat"]
+
+
+async def speed_test(ip, port, protocol, username=None, password=None, timeout=20, max_bytes=1_000_000):
+    """Download ~1 MB through the proxy; returns dict(kbps, bytes, ms, error)."""
+    res = {"kbps": None, "bytes": 0, "ms": None, "error": None}
+    for url in SPEED_URLS:
+        try:
+            connector = ProxyConnector(proxy_type=PTYPE[protocol], host=ip, port=port, rdns=True, ssl=False,
+                                       username=username or None, password=password or None)
+            t0 = time.perf_counter()
+            got = 0
+            async with aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=timeout)) as s:
+                async with s.get(url, headers={"User-Agent": UA}) as r:
+                    if r.status not in (200, 206):
+                        res["error"] = f"HTTP {r.status}"
+                        continue
+                    async for chunk in r.content.iter_chunked(65536):
+                        got += len(chunk)
+                        if got >= max_bytes:
+                            break
+            dt = time.perf_counter() - t0
+            if got < 50_000:
+                res["error"] = "too little data"
+                continue
+            res.update(kbps=int(got * 8 / 1000 / dt), bytes=got, ms=int(dt * 1000), error=None)
+            return res
+        except asyncio.TimeoutError:
+            res["error"] = "timeout"
+        except Exception as e:  # noqa
+            res["error"] = (str(e) or type(e).__name__)[:100]
+    return res
+
+
+async def target_check(ip, port, protocol, url, username=None, password=None, timeout=12):
+    """GET `url` through the proxy; returns dict(status, ms, bytes, error, title)."""
+    res = {"status": None, "ms": None, "bytes": 0, "error": None, "title": None}
+    try:
+        connector = ProxyConnector(proxy_type=PTYPE[protocol], host=ip, port=port, rdns=True, ssl=False,
+                                   username=username or None, password=password or None)
+        t0 = time.perf_counter()
+        async with aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=timeout)) as s:
+            async with s.get(url, headers={"User-Agent": UA, "Accept": "text/html,*/*"}, allow_redirects=True) as r:
+                body = await r.content.read(300_000)
+                res.update(status=r.status, ms=int((time.perf_counter() - t0) * 1000), bytes=len(body))
+                m = re.search(rb"<title[^>]*>(.*?)</title>", body, re.I | re.S)
+                if m:
+                    res["title"] = m.group(1).decode(errors="replace").strip()[:80]
+    except asyncio.TimeoutError:
+        res["error"] = "timeout"
+    except Exception as e:  # noqa
+        res["error"] = (str(e) or type(e).__name__)[:100]
     return res
 
 

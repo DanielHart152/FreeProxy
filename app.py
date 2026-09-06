@@ -13,7 +13,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import db
-from checker import check_many, check_one, get_own_ip, probe_judges
+from checker import check_many, check_one, get_own_ip, probe_judges, speed_test, target_check
+from gateway import GATEWAY
 from fetcher import fetch_all, expand_meta
 from geo import geolocate
 from private import fetch_webshare
@@ -24,7 +25,8 @@ SETTINGS_PATH = ROOT / "settings.json"
 DEFAULT_SETTINGS = {
     "concurrency": 400, "timeout": 8, "https_check": True, "geo": True, "max_check": 40000,
     "prune_after_fails": 3, "auto_enabled": False, "auto_interval_min": 30, "fetch_timeout": 30,
-    "disabled_sources": [], "webshare_api_key": "",
+    "disabled_sources": [], "webshare_api_key": "", "export_dir": "exports",
+    "gateway": {"port": 8899, "protocol": "", "country": "", "https_only": True, "max_latency": 0, "sticky_sec": 0, "retries": 3, "timeout": 10},
 }
 VERIFIED_PREFIXES = ("ProxyScrape", "Geonode", "Proxifly", "monosans", "jetkai", "iplocate", "roosterkid", "ShiftyTR",
                      "spys.me", "free-proxy-list.net", "sslproxies", "us-proxy", "socks-proxy", "advanced.name", "DataBay",
@@ -169,7 +171,48 @@ async def step_check():
     pruned = db.prune_dead(SETTINGS["prune_after_fails"])
     if pruned:
         JOB.logline(f"Pruned {pruned:,} proxies dead for {SETTINGS['prune_after_fails']}+ consecutive checks")
+    try:
+        n_files = await asyncio.to_thread(write_exports)
+        if n_files:
+            JOB.logline(f"Exported live proxies to {export_dir()} ({n_files} files)")
+    except Exception as e:  # noqa
+        JOB.logline(f"Export failed: {e}")
     return done, alive
+
+
+def export_dir():
+    d = (SETTINGS.get("export_dir") or "").strip()
+    if not d:
+        return None
+    p = Path(d)
+    return p if p.is_absolute() else ROOT / p
+
+
+def write_exports():
+    """Write live proxies to plain-text files after every check run (for scripts and other tools)."""
+    d = export_dir()
+    if not d:
+        return 0
+    d.mkdir(parents=True, exist_ok=True)
+    rows = db.export_rows()
+    line = lambda r: f"{r['protocol']}://{proxy_auth(r)}{r['ip']}:{r['port']}"
+    files = {
+        "live_all.txt": [line(r) for r in rows],
+        "live_http.txt": [line(r) for r in rows if r["protocol"] == "http"],
+        "live_socks4.txt": [line(r) for r in rows if r["protocol"] == "socks4"],
+        "live_socks5.txt": [line(r) for r in rows if r["protocol"] == "socks5"],
+        "live_https_capable.txt": [line(r) for r in rows if r["https_ok"]],
+        "live_elite_fast.txt": [line(r) for r in rows if r["anonymity"] == "elite" and (r["latency_ms"] or 9e9) < 2000],
+    }
+    for name, lines in files.items():
+        (d / name).write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    slim = [{k: r[k] for k in ("protocol", "ip", "port", "latency_ms", "anonymity", "https_ok", "country_code", "country", "city",
+                                 "isp", "asn", "hosting", "speed_kbps", "last_checked", "username", "password")} for r in rows]
+    (d / "live.json").write_text(json.dumps(slim, indent=1), encoding="utf-8")
+    (d / "proxychains.conf").write_text("strict_chain\nproxy_dns\ntcp_read_time_out 15000\ntcp_connect_time_out 8000\n[ProxyList]\n" +
+                                        "\n".join(f"{r['protocol']} {r['ip']} {r['port']}" + (f" {r['username']} {r['password'] or ''}" if r.get("username") else "")
+                                                  for r in rows if r["protocol"] in ("http", "socks4", "socks5")) + "\n", encoding="utf-8")
+    return len(files) + 2
 
 
 async def run_pipeline(kind):
@@ -232,6 +275,11 @@ async def _startup():
     asyncio.create_task(scheduler())
 
 
+@app.on_event("shutdown")
+async def _shutdown():
+    await GATEWAY.stop()
+
+
 def proxy_auth(r):
     return f"{r['username']}:{r['password'] or ''}@" if r.get("username") else ""
 
@@ -251,7 +299,8 @@ def api_state():
     safe["webshare_api_key"] = (k[:4] + "…" + k[-4:]) if len(k) > 8 else ("set" if k else "")
     contrib = sorted(db.source_alive_contrib().items(), key=lambda x: -x[1])[:10]
     return {"job": JOB.state, "stats": db.stats(), "settings": safe, "log": list(JOB.log)[-80:],
-            "top_sources": [{"name": k, "n": v} for k, v in contrib],
+            "top_sources": [{"name": k, "n": v} for k, v in contrib], "gateway": GATEWAY.snapshot(),
+            "export_dir": str(export_dir()) if export_dir() else None,
             "sources_configured": len(all_sources()), "sources_enabled": len(enabled_sources())}
 
 
@@ -350,7 +399,9 @@ def api_toggle_group(req: BulkToggleReq):
 @app.post("/api/settings")
 def api_settings(body: dict):
     for k, v in body.items():
-        if k in DEFAULT_SETTINGS and k != "disabled_sources":
+        if k == "gateway" and isinstance(v, dict):
+            g = dict(DEFAULT_SETTINGS["gateway"]); g.update(SETTINGS.get("gateway") or {}); g.update(v); SETTINGS["gateway"] = g
+        elif k in DEFAULT_SETTINGS and k != "disabled_sources":
             SETTINGS[k] = type(DEFAULT_SETTINGS[k])(v) if not isinstance(DEFAULT_SETTINGS[k], bool) else bool(v)
     SETTINGS["concurrency"] = max(10, min(2000, SETTINGS["concurrency"]))
     SETTINGS["timeout"] = max(2, min(60, SETTINGS["timeout"]))
@@ -491,6 +542,94 @@ async def api_test_many(req: ManyReq):
                      https_check=SETTINGS["https_check"], flush=lambda b: results.extend(b), flush_every=50, retries=2)
     db.save_check_results(results)
     return {"total": len(results), "alive": sum(r["alive"] for r in results), "results": results}
+
+
+class GatewayReq(BaseModel):
+    cfg: dict = {}
+
+
+@app.post("/api/gateway/start")
+async def api_gateway_start(req: GatewayReq):
+    g = dict(DEFAULT_SETTINGS["gateway"]); g.update(SETTINGS.get("gateway") or {}); g.update(req.cfg or {})
+    SETTINGS["gateway"] = g; save_settings(SETTINGS)
+    try:
+        await GATEWAY.start(db.pool_for_gateway, g)
+    except OSError as e:
+        raise HTTPException(400, f"cannot listen on port {g['port']}: {e}")
+    return GATEWAY.snapshot()
+
+
+@app.post("/api/gateway/stop")
+async def api_gateway_stop():
+    await GATEWAY.stop()
+    return GATEWAY.snapshot()
+
+
+@app.get("/api/gateway")
+def api_gateway():
+    return GATEWAY.snapshot()
+
+
+class SpeedReq(BaseModel):
+    items: list
+
+
+@app.post("/api/speed")
+async def api_speed(req: SpeedReq):
+    """Throughput test (~1 MB download) for up to 30 proxies."""
+    items = []
+    for it in req.items[:30]:
+        r = db.get_proxy(it["ip"], int(it["port"]), it["protocol"])
+        if r:
+            items.append(r)
+    if not items:
+        raise HTTPException(400, "nothing to test")
+    sem = asyncio.Semaphore(6)
+
+    async def one(r):
+        async with sem:
+            s = await speed_test(r["ip"], r["port"], r["protocol"], r.get("username"), r.get("password"))
+            if s["kbps"]:
+                db.save_speed(r["ip"], r["port"], r["protocol"], s["kbps"])
+            return {"ip": r["ip"], "port": r["port"], "protocol": r["protocol"], **s}
+    return await asyncio.gather(*(one(r) for r in items))
+
+
+class TargetReq(BaseModel):
+    url: str
+    items: list = []
+    n: int = 10
+    protocol: str = ""
+    https_only: bool = False
+
+
+@app.post("/api/target_check")
+async def api_target_check(req: TargetReq):
+    """Fetch a real URL through selected (or N random live) proxies and report status codes."""
+    url = req.url.strip()
+    if not url.startswith(("http://", "https://")):
+        url = "https://" + url
+    if req.items:
+        rows = [r for r in (db.get_proxy(i["ip"], int(i["port"]), i["protocol"]) for i in req.items[:100]) if r]
+    else:
+        rows = db.random_alive(req.protocol or None, None, req.https_only or url.startswith("https://"), None, None, min(100, max(1, req.n)))
+    if not rows:
+        raise HTTPException(400, "no proxies to test")
+    sem = asyncio.Semaphore(30)
+
+    async def one(r):
+        async with sem:
+            t = await target_check(r["ip"], r["port"], r["protocol"], url, r.get("username"), r.get("password"))
+            return {"ip": r["ip"], "port": r["port"], "protocol": r["protocol"], "country_code": r.get("country_code"), "latency_ms": r.get("latency_ms"), **t}
+    res = await asyncio.gather(*(one(r) for r in rows))
+    res.sort(key=lambda x: (x["status"] != 200, x["ms"] or 1e9))
+    return {"url": url, "total": len(res), "ok": sum(1 for x in res if x["status"] == 200), "results": res}
+
+
+@app.post("/api/export_now")
+def api_export_now():
+    n = write_exports()
+    return {"files": n, "dir": str(export_dir()) if export_dir() else None}
 
 
 @app.post("/api/prune")
