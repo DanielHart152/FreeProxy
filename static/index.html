@@ -24,6 +24,10 @@
   --shadow:0 1px 2px rgba(0,0,0,.4),0 10px 30px rgba(0,0,0,.35);--shadow-lg:0 30px 80px rgba(0,0,0,.6);
 }
 *{box-sizing:border-box}
+.i{width:14px;height:14px;display:inline-block;vertical-align:-2px;flex:none}
+.i.sm{width:11px;height:11px;vertical-align:-1px}
+.btn .i{margin:-1px 0}
+.tag .i.sm{margin-right:-1px}
 html,body{height:100%}
 body{margin:0;font:13.5px/1.45 Inter,-apple-system,"Segoe UI",Roboto,system-ui,sans-serif;background:var(--bg);color:var(--text);display:flex;-webkit-font-smoothing:antialiased}
 body::before{content:"";position:fixed;inset:0;z-index:-1;background:radial-gradient(900px 600px at 8% -10%,var(--bg-glow1),transparent 60%),radial-gradient(900px 700px at 100% 110%,var(--bg-glow2),transparent 60%)}
@@ -206,8 +210,8 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
     <span style="width:8px"></span>
     <div class="rel">
       <div class="split">
-        <button class="btn primary" id="btnRun" onclick="run('full')">▶ Run pipeline</button>
-        <button class="btn primary" id="btnRunMore" onclick="toggleMenu('runMenu',event)">▾</button>
+        <button class="btn primary" id="btnRun" onclick="run('full')"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8z" fill="currentColor" stroke="none"/></svg> Run pipeline</button>
+        <button class="btn primary" id="btnRunMore" onclick="toggleMenu('runMenu',event)"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
       </div>
       <div class="menu" id="runMenu">
         <a onclick="run('full')">Fetch + Check<small>Pull every source, then test candidates</small></a>
@@ -215,8 +219,8 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
         <a onclick="run('check')">Check only<small>Re-test stored candidates</small></a>
       </div>
     </div>
-    <button class="btn danger" id="btnStop" onclick="stop()" disabled>■ Stop</button>
-    <button class="btn ghost" onclick="toggleTheme()" title="Toggle theme" id="themeBtn">☾</button>
+    <button class="btn danger" id="btnStop" onclick="stop()" disabled><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg> Stop</button>
+    <button class="btn ghost" onclick="toggleTheme()" title="Toggle theme" id="themeBtn"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
   </header>
 
   <div class="banner" id="banner">
@@ -238,8 +242,8 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
         <div class="card chart c6"><h3>Latency distribution <span class="muted" style="font-weight:400">live proxies, ms</span></h3><div id="chLat"></div></div>
         <div class="card chart c6"><h3>Live proxies per run</h3><div id="chRuns"></div></div>
         <div class="card chart c6"><h3>Top countries</h3><div id="chCountry"></div></div>
-        <div class="card chart c6"><h3>Sources contributing most live proxies <button class="btn xs ghost" onclick="go('sources')">All sources →</button></h3><div id="chSources"></div></div>
-        <div class="card c12"><h3>Recent runs <button class="btn xs ghost" onclick="go('activity')">Activity →</button></h3><div style="overflow:auto"><table><thead><tr><th>Kind</th><th>Started</th><th>Duration</th><th>Merged</th><th>New</th><th>Checked</th><th>Live</th><th>Hit rate</th><th>Notes</th></tr></thead><tbody id="runsMini"></tbody></table></div></div>
+        <div class="card chart c6"><h3>Sources contributing most live proxies <button class="btn xs ghost" onclick="go('sources')">All sources <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></button></h3><div id="chSources"></div></div>
+        <div class="card c12"><h3>Recent runs <button class="btn xs ghost" onclick="go('activity')">Activity <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></button></h3><div style="overflow:auto"><table><thead><tr><th>Kind</th><th>Started</th><th>Duration</th><th>Merged</th><th>New</th><th>Checked</th><th>Live</th><th>Hit rate</th><th>Notes</th></tr></thead><tbody id="runsMini"></tbody></table></div></div>
       </div>
     </div></section>
 
@@ -255,7 +259,7 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
         <input type="number" id="fLat" placeholder="≤ ms" style="width:84px" oninput="debounce()">
         <span class="grow"></span>
         <label class="switch" title="Refresh table while a job runs"><input type="checkbox" id="fLive" checked><span class="sw"></span>Auto-refresh</label>
-        <div class="rel"><button class="btn" onclick="toggleMenu('expMenu',event)">Export ▾</button>
+        <div class="rel"><button class="btn" onclick="toggleMenu('expMenu',event)">Export <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
           <div class="menu" id="expMenu"><a onclick="exportAs('txt')">TXT <small>protocol://ip:port per line, current filters</small></a><a onclick="exportAs('json')">JSON <small>all properties</small></a><a onclick="exportAs('csv')">CSV <small>all properties</small></a><a onclick="copyVisible()">Copy this page <small>to clipboard</small></a></div></div>
       </div>
       <div class="bulk" id="bulk"><b id="bulkN">0</b>&nbsp;selected <span class="grow"></span>
@@ -264,22 +268,22 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
         <table id="ptab">
           <thead><tr>
             <th style="width:30px"><input type="checkbox" id="selAll" onchange="toggleAll(this.checked)"></th>
-            <th class="sort" data-sort="protocol">Proto<span class="arr">↕</span></th>
-            <th class="sort" data-sort="ip">Proxy<span class="arr">↕</span></th>
-            <th class="sort" data-sort="latency_ms">Latency<span class="arr">↕</span></th>
+            <th class="sort" data-sort="protocol">Proto<span class="arr"><svg class="i sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4v16M8 4 5 7M8 4l3 3"/><path d="M16 20V4M16 20l3-3M16 20l-3-3"/></svg></span></th>
+            <th class="sort" data-sort="ip">Proxy<span class="arr"><svg class="i sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4v16M8 4 5 7M8 4l3 3"/><path d="M16 20V4M16 20l3-3M16 20l-3-3"/></svg></span></th>
+            <th class="sort" data-sort="latency_ms">Latency<span class="arr"><svg class="i sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4v16M8 4 5 7M8 4l3 3"/><path d="M16 20V4M16 20l3-3M16 20l-3-3"/></svg></span></th>
             <th>Anon.</th><th>HTTPS</th>
-            <th class="sort" data-sort="country">Location<span class="arr">↕</span></th>
+            <th class="sort" data-sort="country">Location<span class="arr"><svg class="i sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4v16M8 4 5 7M8 4l3 3"/><path d="M16 20V4M16 20l3-3M16 20l-3-3"/></svg></span></th>
             <th>Network</th>
-            <th class="sort" data-sort="ok_count">Uptime<span class="arr">↕</span></th>
-            <th class="sort" data-sort="source_count" title="number of lists mentioning this proxy">Src<span class="arr">↕</span></th>
-            <th class="sort" data-sort="last_checked">Checked<span class="arr">↕</span></th>
+            <th class="sort" data-sort="ok_count">Uptime<span class="arr"><svg class="i sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4v16M8 4 5 7M8 4l3 3"/><path d="M16 20V4M16 20l3-3M16 20l-3-3"/></svg></span></th>
+            <th class="sort" data-sort="source_count" title="number of lists mentioning this proxy">Src<span class="arr"><svg class="i sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4v16M8 4 5 7M8 4l3 3"/><path d="M16 20V4M16 20l3-3M16 20l-3-3"/></svg></span></th>
+            <th class="sort" data-sort="last_checked">Checked<span class="arr"><svg class="i sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4v16M8 4 5 7M8 4l3 3"/><path d="M16 20V4M16 20l3-3M16 20l-3-3"/></svg></span></th>
             <th></th>
           </tr></thead>
           <tbody id="ptable"></tbody>
         </table>
       </div>
       <div class="pager">
-        <button class="btn sm" onclick="pg=Math.max(1,pg-1);loadProxies()">‹ Prev</button><span id="pginfo"></span><button class="btn sm" onclick="pg++;loadProxies()">Next ›</button>
+        <button class="btn sm" onclick="pg=Math.max(1,pg-1);loadProxies()"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg> Prev</button><span id="pginfo"></span><button class="btn sm" onclick="pg++;loadProxies()">Next <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>
         <span class="grow"></span> Rows <select id="fPer" onchange="pg=1;loadProxies()"><option>50</option><option selected>100</option><option>250</option><option>500</option></select>
       </div>
     </section>
@@ -292,7 +296,7 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
         <div class="chips" id="sGroupChips"><span class="chip on" data-v="">All</span><span class="chip" data-v="account">Account</span><span class="chip" data-v="api">API</span><span class="chip" data-v="web">Web lists</span><span class="chip" data-v="github">GitHub</span><span class="chip" data-v="discovered">Discovered</span><span class="chip" data-v="meta">Meta lists</span></div>
         <div class="chips" id="sStateChips"><span class="chip on" data-v="">Any state</span><span class="chip" data-v="ok">Healthy</span><span class="chip" data-v="err">Failing</span><span class="chip" data-v="off">Disabled</span></div>
         <span class="grow"></span>
-        <button class="btn sm" onclick="toggleGroup(true)">Enable shown</button><button class="btn sm" onclick="toggleGroup(false)">Disable shown</button><button class="btn sm ghost" onclick="loadSources()">↻</button>
+        <button class="btn sm" onclick="toggleGroup(true)">Enable shown</button><button class="btn sm" onclick="toggleGroup(false)">Disable shown</button><button class="btn sm ghost" onclick="loadSources()" title="Refresh"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg></button>
       </div>
       <div class="tblwrap"><table><thead><tr><th style="width:30px">On</th><th>Source</th><th>Group</th><th>Protocol</th><th>Parsed</th><th>Live now</th><th>Yield</th><th>Runs</th><th>Time</th><th>Last fetch</th><th>Status</th></tr></thead><tbody id="stable"></tbody></table></div>
     </section>
@@ -313,7 +317,7 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
           <button class="btn primary" id="gwStart" onclick="gwStart()">Start gateway</button><button class="btn danger" id="gwStop" onclick="gwStop()" disabled>Stop</button>
         </div>
         <div class="gw-stats" id="gwStats"></div>
-        <div class="toolbar" style="margin-top:10px"><span class="muted">Try it:</span><span class="mono dim" id="gwCurl">curl -x http://127.0.0.1:8899 https://api.ipify.org</span><button class="btn xs" onclick="copyText($('gwCurl').textContent)">⧉</button><span class="grow"></span><span class="muted" style="font-size:12px">Python: <span class="mono">proxies={"http":"http://127.0.0.1:8899","https":"http://127.0.0.1:8899"}</span></span></div>
+        <div class="toolbar" style="margin-top:10px"><span class="muted">Try it:</span><span class="mono dim" id="gwCurl">curl -x http://127.0.0.1:8899 https://api.ipify.org</span><button class="btn xs" onclick="copyText($('gwCurl').textContent)" title="Copy"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button><span class="grow"></span><span class="muted" style="font-size:12px">Python: <span class="mono">proxies={"http":"http://127.0.0.1:8899","https":"http://127.0.0.1:8899"}</span></span></div>
         <div class="log" id="gwLog" style="max-height:120px;margin-top:8px"></div>
       </div>
       <div class="card" style="margin-bottom:14px">
@@ -394,7 +398,7 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
 
 <div class="scrim" id="scrim" onclick="closeDrawer()"></div>
 <aside class="drawer" id="drawer">
-  <div class="hd"><div id="dTitle" style="flex:1"></div><button class="btn ghost sm" onclick="closeDrawer()">✕</button></div>
+  <div class="hd"><div id="dTitle" style="flex:1"></div><button class="btn ghost sm" onclick="closeDrawer()"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
   <div class="bd" id="dBody"></div>
   <div class="ft"><button class="btn primary sm" id="dCopy">Copy proxy URL</button><button class="btn sm" id="dTest">Re-test</button><button class="btn sm" id="dJson">Copy JSON</button></div>
 </aside>
@@ -402,6 +406,9 @@ kbd{font:11px "JetBrains Mono",monospace;background:var(--surface-3);border:1px 
 
 <script>
 /* ---------------- state & helpers ---------------- */
+const IC={play:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8z" fill="currentColor" stroke="none"/></svg>',stop:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>',chevdown:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',chevleft:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg>',chevright:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg>',moon:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',sun:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',x:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',copy:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>',refresh:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>',check:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5L20 7"/></svg>',cross:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',dot:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/></svg>',lock:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',star:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z" fill="currentColor" stroke="none"/></svg>',branch:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v8a4 4 0 0 0 4 4h8"/><path d="m14 12 4 4-4 4"/></svg>',arrowright:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>',arrowup:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>',arrowdown:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m6 13 6 6 6-6"/></svg>',sort:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4v16M8 4 5 7M8 4l3 3"/><path d="M16 20V4M16 20l3-3M16 20l-3-3"/></svg>',triup:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6l8 12H4z" fill="currentColor" stroke="none"/></svg>',tridown:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 18 4 6h16z" fill="currentColor" stroke="none"/></svg>',shield:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.4 8.4 8 9 4.6-.6 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>',bolt:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h8l-1 8 10-12h-8z"/></svg>'};
+const ic=(k,cls)=>cls?IC[k].replace('class="i"','class="'+cls+'"'):IC[k];
+
 let pg=1,sort='latency_ms',order='asc',state=null,sources=[],timer=null,lastRunning=false,lastTableRefresh=0,sel=new Set(),rowsCache=[];
 const $=id=>document.getElementById(id);
 const n=x=>(x??0).toLocaleString();
@@ -420,7 +427,7 @@ const PC={http:'var(--s1)',socks4:'var(--s2)',socks5:'var(--s3)'};
 const tagP=p=>`<span class="tag ${p}"><i style="background:${PC[p]}"></i>${p.toUpperCase()}</span>`;
 const tagA=a=>`<span class="tag ${a||'unknown'}">${a?a[0].toUpperCase()+a.slice(1):'Unknown'}</span>`;
 const typeTag=r=>r.mobile?'<span class="tag neutral">Mobile</span>':r.hosting===1?'<span class="tag neutral">Datacenter</span>':r.hosting===0?'<span class="tag neutral">Residential</span>':'<span class="muted">—</span>';
-const authTag=r=>r.username?` <span class="tag auth" title="${esc(r.username)}:${esc(r.password||'')}">🔒</span>`:'';
+const authTag=r=>r.username?` <span class="tag auth" title="${esc(r.username)}:${esc(r.password||'')}">${ic('lock','i sm')}</span>`:'';
 const latCls=ms=>ms<1000?'ok':ms<3000?'dim':ms<5000?'warn':'bad';
 
 /* ---------------- navigation ---------------- */
@@ -429,7 +436,7 @@ function go(p){document.querySelectorAll('.nav a').forEach(a=>a.classList.toggle
 document.querySelectorAll('.nav a').forEach(a=>a.onclick=()=>go(a.dataset.page));
 function toggleMenu(id,ev){ev.stopPropagation();document.querySelectorAll('.menu').forEach(m=>{if(m.id!==id)m.classList.remove('open')});$(id).classList.toggle('open')}
 document.addEventListener('click',()=>document.querySelectorAll('.menu').forEach(m=>m.classList.remove('open')));
-function applyTheme(t){document.documentElement.dataset.theme=t;$('themeBtn').textContent=t==='dark'?'☾':'☀'}
+function applyTheme(t){document.documentElement.dataset.theme=t;$('themeBtn').innerHTML=t==='dark'?IC.moon:IC.sun}
 function toggleTheme(){const t=document.documentElement.dataset.theme==='dark'?'light':'dark';applyTheme(t);try{localStorage.setItem('theme',t)}catch(e){}}
 try{const t=localStorage.getItem('theme');if(t)applyTheme(t)}catch(e){}
 document.addEventListener('keydown',e=>{if(e.target.matches('input,textarea,select'))return;const m={'1':'overview','2':'proxies','3':'sources','4':'tools','5':'activity','6':'settings'};if(m[e.key])go(m[e.key]);if(e.key==='r'&&!$('btnRun').disabled)run('full');if(e.key==='/'){e.preventDefault();go('proxies');$('fSearch').focus()}if(e.key==='Escape')closeDrawer()});
@@ -453,7 +460,7 @@ async function poll(){
   if(j.running){
     const order=['fetching','preparing','checking','geolocating'];const labels={fetching:'Fetch sources',preparing:'Prepare judges',checking:'Check proxies',geolocating:'Geolocate'};
     const cur=order.indexOf(j.phase);const shown=j.kind==='fetch'?['fetching']:j.kind==='check'?['preparing','checking','geolocating']:order;
-    $('steps').innerHTML=shown.map((p,i)=>{const idx=order.indexOf(p);const cls=idx<cur?'done':idx===cur?'cur':'';return `<span class="step ${cls}"><span class="n">${idx<cur?'✓':i+1}</span>${labels[p]}</span>`}).join('');
+    $('steps').innerHTML=shown.map((p,i)=>{const idx=order.indexOf(p);const cls=idx<cur?'done':idx===cur?'cur':'';return `<span class="step ${cls}"><span class="n">${idx<cur?ic('check','i sm'):i+1}</span>${labels[p]}</span>`}).join('');
     const pct=j.total?Math.min(100,100*j.done/j.total):0;$('bar').style.width=pct+'%';$('bmsg').textContent=j.message||'';
     let eta='';if(j.started&&j.done>0&&j.total>j.done){const rate=j.done/((Date.now()/1000)-j.started);if(rate>0)eta='~'+fmtDur((j.total-j.done)/rate)+' left · '+pct.toFixed(1)+'%'}$('beta').textContent=eta;
   }
@@ -479,7 +486,7 @@ function renderOverview(){
   const sparkRuns=(s.runs||[]).filter(r=>r.checked>0).slice(0,12).reverse();
   const spark=sparkRuns.length>1?(()=>{const mx=Math.max(...sparkRuns.map(r=>r.alive),1);const pts=sparkRuns.map((r,i)=>`${(90*i/(sparkRuns.length-1)).toFixed(1)},${(32-28*r.alive/mx).toFixed(1)}`);return `<svg class="spark" viewBox="0 0 90 34"><path d="M${pts.join(' L')} L90,34 L0,34Z" fill="var(--seq)" opacity=".15"/><path d="M${pts.join(' L')}" fill="none" stroke="var(--seq)" stroke-width="2" stroke-linejoin="round"/></svg>`})():'';
   $('kpis').innerHTML=[
-    ['Live proxies',cur,delta==null?'verified working':`<span class="pill ${delta>=0?'up':'down'}">${delta>=0?'▲':'▼'} ${n(Math.abs(delta))}</span> vs last run`,'bolt',spark],
+    ['Live proxies',cur,delta==null?'verified working':`<span class="pill ${delta>=0?'up':'down'}">${delta>=0?ic('triup','i sm'):ic('tridown','i sm')} ${n(Math.abs(delta))}</span> vs last run`,'bolt',spark],
     ['Fast (< 1 s)',s.fast,'of live proxies','zap'],
     ['HTTPS capable',s.https_ok,'CONNECT tunnel works','lock'],
     ['Median latency',s.median_latency?s.median_latency+'<small>ms</small>':'—','live proxies','gauge'],
@@ -543,20 +550,20 @@ async function loadProxies(silent){
   const p=qs();p.set('sort',sort);p.set('order',order);p.set('page',pg);p.set('per_page',$('fPer').value);
   let d;try{d=await api('/api/proxies?'+p)}catch(e){return}
   rowsCache=d.rows;
-  document.querySelectorAll('th.sort').forEach(th=>{th.classList.toggle('on',th.dataset.sort===sort);th.querySelector('.arr').textContent=th.dataset.sort===sort?(order==='asc'?'↑':'↓'):'↕'});
+  document.querySelectorAll('th.sort').forEach(th=>{th.classList.toggle('on',th.dataset.sort===sort);th.querySelector('.arr').innerHTML=th.dataset.sort===sort?(order==='asc'?ic('arrowup','i sm'):ic('arrowdown','i sm')):ic('sort','i sm')});
   $('ptable').innerHTML=d.rows.map(r=>{const k=key(r);return `<tr class="${sel.has(k)?'sel':''}" data-k="${k}">
     <td><input type="checkbox" ${sel.has(k)?'checked':''} onchange="toggleSel('${k}',this.checked)"></td>
     <td>${tagP(r.protocol)}</td>
-    <td><span class="mono click" data-u="${esc(purl(r))}" onclick="openDetail('${r.ip}',${r.port},'${r.protocol}')">${r.ip}:${r.port}</span> <span class="copy" title="Copy ${esc(purl(r))}" onclick="copyText(this.parentNode.querySelector('.mono').dataset.u)">⧉</span>${r.verified===1?'<span class="shield" title="content verified: really fetches what you ask for">✓</span>':''}${authTag(r)}</td>
+    <td><span class="mono click" data-u="${esc(purl(r))}" onclick="openDetail('${r.ip}',${r.port},'${r.protocol}')">${r.ip}:${r.port}</span> <span class="copy" title="Copy ${esc(purl(r))}" onclick="copyText(this.parentNode.querySelector('.mono').dataset.u)">${IC.copy}</span>${r.verified===1?'<span class="shield" title="content verified: really fetches what you ask for">'+ic('shield','i sm')+'</span>':''}${authTag(r)}</td>
     <td><span class="lat ${r.latency_ms!=null?latCls(r.latency_ms):'muted'}">${r.latency_ms!=null?`<i style="--w:${Math.min(100,r.latency_ms/40)}%"></i>${r.latency_ms} ms`:'—'}</span></td>
     <td>${r.anonymity?tagA(r.anonymity):'<span class="muted">—</span>'}</td>
-    <td>${r.https_ok==null?'<span class="muted">—</span>':r.https_ok?'<span class="ok">✓</span>':'<span class="bad">✗</span>'}</td>
+    <td>${r.https_ok==null?'<span class="muted">—</span>':r.https_ok?'<span class="ok">'+IC.check+'</span>':'<span class="bad">'+IC.cross+'</span>'}</td>
     <td>${r.country_code?`<b>${r.country_code}</b> <span class="dim">${esc(r.city||r.country||'')}</span>`:'<span class="muted">—</span>'}</td>
     <td class="dim" title="${esc(r.asn||'')} ${esc(r.isp||'')}"><span class="ell" style="max-width:130px;display:inline-block;vertical-align:middle">${esc(r.isp||'—')}</span>${r.mobile?' <span class="muted" title="mobile">· MOB</span>':r.hosting===1?' <span class="muted" title="datacenter">· DC</span>':r.hosting===0?' <span class="muted" title="residential">· RES</span>':''}</td>
     <td title="${r.ok_count} OK of ${r.check_count||0} checks">${r.uptime_pct!=null?`<span class="meter"><i style="width:${r.uptime_pct}%"></i></span>${r.uptime_pct}%`:'<span class="muted">—</span>'}</td>
     <td title="${esc(r.sources.join('\n'))}">${r.source_count}</td>
-    <td class="muted" title="${r.error?esc(r.error):''}">${fmtAgo(r.last_checked)}${!r.alive&&r.last_checked?' <span class="bad">✗</span>':''}</td>
-    <td><button class="btn xs ghost" title="Re-test now" onclick="testOne('${r.ip}',${r.port},'${r.protocol}',this)">↻</button></td></tr>`}).join('')
+    <td class="muted" title="${r.error?esc(r.error):''}">${fmtAgo(r.last_checked)}${!r.alive&&r.last_checked?' <span class="bad">'+ic('cross','i sm')+'</span>':''}</td>
+    <td><button class="btn xs ghost" title="Re-test now" onclick="testOne('${r.ip}',${r.port},'${r.protocol}',this)">${IC.refresh}</button></td></tr>`}).join('')
     ||`<tr><td colspan="12"><div class="hero-empty"><h2>${state&&state.stats.total?'No proxies match these filters':'No proxies yet'}</h2>${state&&state.stats.total?'Try widening the filters.':'Press <b>Run pipeline</b> to fetch every source and verify the candidates.'}</div></td></tr>`;
   const pages=Math.max(1,Math.ceil(d.total/d.per_page));if(pg>pages){pg=pages;return loadProxies(silent)}
   $('pginfo').textContent=`${n(d.total)} proxies · page ${pg} of ${pages}`;
@@ -573,13 +580,13 @@ function bulkDownload(){download('proxies_selected.txt',selUrls().join('\n'));to
 async function bulkTest(){toast('Re-testing '+sel.size+' proxies…');try{const d=await post('/api/test_many',{items:selItems()});toast(`${d.alive} of ${d.total} still alive`);loadProxies(true)}catch(e){toast(e.message)}}
 function copyVisible(){copyText(rowsCache.map(purl).join('\n'))}
 function exportAs(fmt){const p=qs();p.set('format',fmt);p.set('alive',chipVal('stateChips')==='1'?'1':'0');window.open('/api/export?'+p,'_blank')}
-async function testOne(ip,port,protocol,btn){if(btn){btn.disabled=true;btn.textContent='…'}try{const r=await post('/api/test_one',{ip,port,protocol});toast(`${ip}:${port} → ${r.alive?'alive · '+r.latency_ms+' ms · '+r.anonymity+(r.https_ok?' · https ✓':''):'dead: '+r.error}`);loadProxies(true);if($('drawer').classList.contains('open')&&$('drawer').dataset.k===`${protocol}|${ip}|${port}`)openDetail(ip,port,protocol)}catch(e){toast(e.message)}if(btn){btn.disabled=false;btn.textContent='↻'}}
+async function testOne(ip,port,protocol,btn){if(btn){btn.disabled=true;btn.innerHTML='<span class="muted">…</span>'}try{const r=await post('/api/test_one',{ip,port,protocol});toast(`${ip}:${port}: ${r.alive?'alive · '+r.latency_ms+' ms · '+r.anonymity+(r.https_ok?' · https ok':''):'dead: '+r.error}`);loadProxies(true);if($('drawer').classList.contains('open')&&$('drawer').dataset.k===`${protocol}|${ip}|${port}`)openDetail(ip,port,protocol)}catch(e){toast(e.message)}if(btn){btn.disabled=false;btn.innerHTML=IC.refresh}}
 
 /* drawer */
 async function openDetail(ip,port,protocol){
   let r;try{r=await api(`/api/proxy?ip=${ip}&port=${port}&protocol=${protocol}`)}catch(e){return toast(e.message)}
   const d=$('drawer');d.dataset.k=`${protocol}|${ip}|${port}`;
-  $('dTitle').innerHTML=`${tagP(r.protocol)} <span class="mono" style="font-size:14px;font-weight:600">${r.ip}:${r.port}</span> ${r.alive?'<span class="tag elite">● Live</span>':'<span class="tag transparent">● Dead</span>'}`;
+  $('dTitle').innerHTML=`${tagP(r.protocol)} <span class="mono" style="font-size:14px;font-weight:600">${r.ip}:${r.port}</span> ${r.alive?'<span class="tag elite">'+ic('dot','i sm')+' Live</span>':'<span class="tag transparent">'+ic('dot','i sm')+' Dead</span>'}`;
   const kv=rows=>`<div class="kv">${rows.map(([k,v])=>`<div class="k">${k}</div><div class="v">${v}</div>`).join('')}</div>`;
   $('dBody').innerHTML=
     `<div class="sect">Connection</div>`+kv([['Proxy URL',`<span class="mono">${esc(purl(r))}</span>`],['Credentials',r.username?`<span class="mono">${esc(r.username)} : ${esc(r.password||'')}</span>`:'<span class="muted">none — open proxy</span>'],['Latency',r.latency_ms!=null?`<span class="${latCls(r.latency_ms)}">${r.latency_ms} ms</span>`:'—'],['Anonymity',tagA(r.anonymity)],['HTTPS CONNECT',r.https_ok==null?'<span class="muted">not tested</span>':r.https_ok?'<span class="ok">works</span>':'<span class="bad">fails</span>'],['Exit IP',r.exit_ip?`<span class="mono">${r.exit_ip}</span>${r.exit_ip!==r.ip?' <span class="muted">differs from proxy IP</span>':''}`:'—'],['Judge used',esc(r.judge||'—')],['Content verified',r.verified===1?'<span class="ok">yes — fetched a known page correctly</span>':r.verified===0?'<span class="warn">not verified</span>':'<span class="muted">—</span>'],['Throughput',r.speed_kbps?`<b>${(r.speed_kbps/1000).toFixed(2)} Mbit/s</b> <span class="muted">${fmtAgo(r.speed_ts)}</span>`:'<span class="muted">not measured</span> <button class="btn xs" onclick="speedOne(\''+r.ip+'\','+r.port+',\''+r.protocol+'\',this)">measure</button>']])+
@@ -601,13 +608,13 @@ function renderSources(){
   const maxC=Math.max(...sources.map(s=>s.alive_contrib||0),1);
   $('stable').innerHTML=rows.map(s=>{const y=s.last_count?100*(s.alive_contrib||0)/s.last_count:null;return `<tr style="${s.enabled?'':'opacity:.5'}">
     <td><input type="checkbox" ${s.enabled?'checked':''} ${s.group==='account'||s.meta?'disabled':''} onchange="toggleSource('${s.id}',this.checked)"></td>
-    <td class="ell" style="max-width:300px"><a href="${esc(s.url)}" target="_blank" title="${esc(s.url)}${s.via?'\nfound via '+esc(s.via):''}">${esc(s.name)}</a>${s.verified?' <span class="muted" title="upstream list is live-checked">★</span>':''}${s.meta?' <span class="muted" title="a list of other proxy-list URLs; each URL becomes a Discovered source">↳ list of lists</span>':''}${s.via?' <span class="muted" title="found via '+esc(s.via)+'">↳</span>':''}</td>
+    <td class="ell" style="max-width:300px"><a href="${esc(s.url)}" target="_blank" title="${esc(s.url)}${s.via?'\nfound via '+esc(s.via):''}">${esc(s.name)}</a>${s.verified?' <span class="warn" title="upstream list is live-checked">'+ic('star','i sm')+'</span>':''}${s.meta?' <span class="muted" title="a list of other proxy-list URLs; each URL becomes a Discovered source">'+ic('branch','i sm')+' list of lists</span>':''}${s.via?' <span class="muted" title="found via '+esc(s.via)+'">'+ic('branch','i sm')+'</span>':''}</td>
     <td><span class="tag neutral">${s.group}</span></td><td>${s.protocol==='mixed'?'<span class="muted">mixed</span>':tagP(s.protocol)}</td>
     <td>${s.last_count!=null?n(s.last_count):'—'}</td>
     <td><span class="meter"><i style="width:${100*(s.alive_contrib||0)/maxC}%"></i></span>${n(s.alive_contrib||0)}</td>
     <td class="dim">${y!=null?y.toFixed(1)+'%':'—'}</td>
     <td class="muted">${s.ok_runs} ok · ${s.fail_runs} fail</td><td class="muted">${s.last_ms!=null?s.last_ms+' ms':'—'}</td><td class="muted">${fmtAgo(s.last_fetch)}</td>
-    <td>${!s.last_fetch?'<span class="muted">never fetched</span>':s.last_error?`<span class="tag transparent" title="${esc(s.last_error)}">✗ ${esc(s.last_error.length>34?s.last_error.slice(0,33)+'…':s.last_error)}</span>`:'<span class="tag elite">✓ OK</span>'}</td></tr>`}).join('')||'<tr><td colspan="11" class="empty">No sources match</td></tr>';
+    <td>${!s.last_fetch?'<span class="muted">never fetched</span>':s.last_error?`<span class="tag transparent" title="${esc(s.last_error)}">${ic('cross','i sm')} ${esc(s.last_error.length>34?s.last_error.slice(0,33)+'…':s.last_error)}</span>`:'<span class="tag elite">'+ic('check','i sm')+' OK</span>'}</td></tr>`}).join('')||'<tr><td colspan="11" class="empty">No sources match</td></tr>';
 }
 async function toggleSource(id,enabled){await post('/api/sources/toggle',{id,enabled});loadSources()}
 async function toggleGroup(enabled){await post('/api/sources/toggle_group',{group:chipVal('sGroupChips')||'all',enabled});loadSources()}
@@ -621,7 +628,7 @@ async function checkCustom(){
   $('customTable').innerHTML='<tr><td colspan="9" class="empty">Testing… each proxy is tried through up to 3 judges before being called dead.</td></tr>';
   try{const d=await post('/api/check_custom',{text,protocol:$('customProto').value,save:$('customSave').checked});
     $('customSummary').innerHTML=`<b class="ok">${d.alive}</b> alive of ${d.total}`;
-    $('customTable').innerHTML=d.results.map(r=>`<tr><td>${tagP(r.protocol)}</td><td><span class="mono click" data-u="${esc(purl(r))}" onclick="copyText(this.dataset.u)">${r.ip}:${r.port}</span>${authTag(r)}</td><td>${r.alive?'<span class="tag elite">● alive</span>':'<span class="tag transparent" title="'+esc(r.error||'')+'">● '+esc((r.error||'dead').slice(0,40))+'</span>'}</td><td><span class="lat ${r.latency_ms!=null?latCls(r.latency_ms):'muted'}">${r.latency_ms!=null?`<i style="--w:${Math.min(100,r.latency_ms/40)}%"></i>${r.latency_ms} ms`:'—'}</span></td><td>${r.anonymity?tagA(r.anonymity):'<span class="muted">—</span>'}</td><td>${r.https_ok==null?'<span class="muted">—</span>':r.https_ok?'<span class="ok">✓</span>':'<span class="bad">✗</span>'}</td><td class="mono dim">${r.exit_ip||'—'}</td><td class="muted">${esc((r.judge||'').replace(/^https?:\/\//,'').split('/')[0])}</td><td><span class="copy" data-u="${esc(purl(r))}" onclick="copyText(this.dataset.u)">⧉</span></td></tr>`).join('');
+    $('customTable').innerHTML=d.results.map(r=>`<tr><td>${tagP(r.protocol)}</td><td><span class="mono click" data-u="${esc(purl(r))}" onclick="copyText(this.dataset.u)">${r.ip}:${r.port}</span>${authTag(r)}</td><td>${r.alive?'<span class="tag elite">'+ic('dot','i sm')+' alive</span>':'<span class="tag transparent" title="'+esc(r.error||'')+'">'+ic('dot','i sm')+' '+esc((r.error||'dead').slice(0,40))+'</span>'}</td><td><span class="lat ${r.latency_ms!=null?latCls(r.latency_ms):'muted'}">${r.latency_ms!=null?`<i style="--w:${Math.min(100,r.latency_ms/40)}%"></i>${r.latency_ms} ms`:'—'}</span></td><td>${r.anonymity?tagA(r.anonymity):'<span class="muted">—</span>'}</td><td>${r.https_ok==null?'<span class="muted">—</span>':r.https_ok?'<span class="ok">'+IC.check+'</span>':'<span class="bad">'+IC.cross+'</span>'}</td><td class="mono dim">${r.exit_ip||'—'}</td><td class="muted">${esc((r.judge||'').replace(/^https?:\/\//,'').split('/')[0])}</td><td><span class="copy" data-u="${esc(purl(r))}" onclick="copyText(this.dataset.u)">${IC.copy}</span></td></tr>`).join('');
     toast(`${d.alive} of ${d.total} alive`);
   }catch(e){toast('Test failed: '+e.message);$('customTable').innerHTML='<tr><td colspan="9" class="empty bad">'+esc(e.message)+'</td></tr>'}
   btn.disabled=false;btn.textContent='Test list';$('customHint').textContent='';
@@ -633,7 +640,7 @@ async function getRandom(){const p=new URLSearchParams();if($('rProto').value)p.
 let gwFilled=false;
 function renderGateway(g,saved){
   if(!g)return;if(saved&&!g.running)g={...g,cfg:{...g.cfg,...saved}};
-  $('gwState').className='tag '+(g.running?'elite':'neutral');$('gwState').textContent=g.running?'● running on 127.0.0.1:'+g.port:'stopped';
+  $('gwState').className='tag '+(g.running?'elite':'neutral');$('gwState').innerHTML=g.running?ic('dot','i sm')+' running on 127.0.0.1:'+g.port:'stopped';
   $('gwStart').disabled=g.running;$('gwStop').disabled=!g.running;
   if(!gwFilled&&g.cfg){gwFilled=true;$('gwPort').value=g.cfg.port;$('gwProto').value=g.cfg.protocol||'';$('gwCountry').value=g.cfg.country||'';$('gwHttps').checked=!!g.cfg.https_only;$('gwLat').value=g.cfg.max_latency||'';$('gwSticky').value=g.cfg.sticky_sec||0}
   const port=g.running?g.port:$('gwPort').value;$('gwAddr').textContent='http://127.0.0.1:'+port;$('gwCurl').textContent='curl -x http://127.0.0.1:'+port+' https://api.ipify.org';
@@ -650,13 +657,13 @@ async function targetCheck(items){
   const btn=$('tgBtn');btn.disabled=true;btn.textContent='Checking…';$('tgSummary').textContent='';
   $('tgTable').innerHTML='<tr><td colspan="8" class="empty">Fetching '+esc(url)+' through '+(body.items?body.items.length:body.n)+' proxies…</td></tr>';
   try{const d=await post('/api/target_check',body);$('tgSummary').innerHTML=`<b class="ok">${d.ok}</b> of ${d.total} reached <span class="mono">${esc(d.url)}</span>`;
-    $('tgTable').innerHTML=d.results.map(r=>`<tr><td>${tagP(r.protocol)}</td><td><span class="mono click" onclick="copyText('${r.protocol}://${r.ip}:${r.port}')">${r.ip}:${r.port}</span></td><td>${r.country_code||'<span class="muted">—</span>'}</td><td>${r.status==null?'<span class="tag transparent">'+esc((r.error||'failed').slice(0,32))+'</span>':r.status===200?'<span class="tag elite">200 OK</span>':'<span class="tag anonymous">'+r.status+'</span>'}</td><td class="lat">${r.ms!=null?r.ms+' ms':'—'}</td><td class="dim">${r.bytes?(r.bytes/1000).toFixed(0)+' KB':'—'}</td><td class="dim ell" style="max-width:260px">${esc(r.title||'')}</td><td><span class="copy" onclick="copyText('${r.protocol}://${r.ip}:${r.port}')">⧉</span></td></tr>`).join('');
+    $('tgTable').innerHTML=d.results.map(r=>`<tr><td>${tagP(r.protocol)}</td><td><span class="mono click" onclick="copyText('${r.protocol}://${r.ip}:${r.port}')">${r.ip}:${r.port}</span></td><td>${r.country_code||'<span class="muted">—</span>'}</td><td>${r.status==null?'<span class="tag transparent">'+esc((r.error||'failed').slice(0,32))+'</span>':r.status===200?'<span class="tag elite">200 OK</span>':'<span class="tag anonymous">'+r.status+'</span>'}</td><td class="lat">${r.ms!=null?r.ms+' ms':'—'}</td><td class="dim">${r.bytes?(r.bytes/1000).toFixed(0)+' KB':'—'}</td><td class="dim ell" style="max-width:260px">${esc(r.title||'')}</td><td><span class="copy" onclick="copyText('${r.protocol}://${r.ip}:${r.port}')">${IC.copy}</span></td></tr>`).join('');
   }catch(e){toast(e.message);$('tgTable').innerHTML='<tr><td colspan="8" class="empty bad">'+esc(e.message)+'</td></tr>'}
   btn.disabled=false;btn.textContent='Check target';
 }
 function bulkTarget(){go('tools');$('tgMode').value='selected';setTimeout(()=>targetCheck(selItems()),50)}
 async function bulkSpeed(){const items=selItems().slice(0,30);toast('Measuring throughput of '+items.length+' proxies (≈1 MB each)…');try{const rows=await post('/api/speed',{items});const ok=rows.filter(r=>r.kbps);toast(ok.length+' of '+rows.length+' measured · best '+(ok.length?(Math.max(...ok.map(r=>r.kbps))/1000).toFixed(2)+' Mbit/s':'—'));loadProxies(true)}catch(e){toast(e.message)}}
-async function speedOne(ip,port,protocol,btn){if(btn){btn.disabled=true;btn.textContent='…'}try{const [r]=await post('/api/speed',{items:[{ip,port,protocol}]});toast(r.kbps?`${ip}:${port} → ${(r.kbps/1000).toFixed(2)} Mbit/s`:`${ip}:${port} → ${r.error}`);openDetail(ip,port,protocol)}catch(e){toast(e.message)}}
+async function speedOne(ip,port,protocol,btn){if(btn){btn.disabled=true;btn.textContent='…'}try{const [r]=await post('/api/speed',{items:[{ip,port,protocol}]});toast(r.kbps?`${ip}:${port}: ${(r.kbps/1000).toFixed(2)} Mbit/s`:`${ip}:${port}: ${r.error}`);openDetail(ip,port,protocol)}catch(e){toast(e.message)}}
 async function exportNow(){try{const r=await post('/api/export_now',{});toast(r.dir?`Wrote ${r.files} files to ${r.dir}`:'Export directory is empty')}catch(e){toast(e.message)}}
 
 /* ---------------- settings ---------------- */
