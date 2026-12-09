@@ -1,11 +1,16 @@
 """SQLite storage for proxies, source stats and run history."""
 import json
+import os
 import sqlite3
 import threading
 import time
 from pathlib import Path
 
-DB_PATH = Path(__file__).parent / "proxies.db"
+# Everything the app writes (database, settings, discovered sources, exports) lives here. Set DATA_DIR to a
+# persistent disk when the code directory is ephemeral (hosted deployments).
+DATA_DIR = Path(os.environ.get("DATA_DIR") or Path(__file__).parent)
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH = DATA_DIR / "proxies.db"
 _lock = threading.Lock()
 
 

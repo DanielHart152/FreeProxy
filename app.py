@@ -13,9 +13,11 @@ if sys.platform == "win32":
     # The Proactor loop corrupted the heap under mass cancelled connects; the selector loop is safe. It caps a
     # process at ~250 sockets, which is fine for the server because all mass probing runs in worker processes.
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+import base64
 import csv
 import io
 import json
+import secrets
 import time
 from collections import deque
 from pathlib import Path
@@ -35,7 +37,7 @@ from private import fetch_webshare
 from sources import SOURCES, META_SOURCES, parse_text_auth, norm_proto
 
 ROOT = Path(__file__).parent
-SETTINGS_PATH = ROOT / "settings.json"
+SETTINGS_PATH = db.DATA_DIR / "settings.json"
 DEFAULT_SETTINGS = {
     "concurrency": 400, "timeout": 8, "https_check": True, "geo": True, "max_check": 0,
     "prefilter": True, "prefilter_concurrency": 1500, "prefilter_timeout": 2.5,
@@ -70,7 +72,32 @@ def save_settings(s):
 SETTINGS = load_settings()
 app = FastAPI(title="Free Proxy Automator")
 
-DISCOVERED_PATH = ROOT / "discovered.json"
+# Hosted deployments: set APP_PASSWORD to put the whole app behind HTTP Basic auth (user APP_USER, default "admin").
+APP_USER = os.environ.get("APP_USER", "admin")
+APP_PASSWORD = os.environ.get("APP_PASSWORD", "")
+
+
+@app.middleware("http")
+async def _basic_auth(request, call_next):
+    if APP_PASSWORD and request.url.path != "/healthz":
+        try:
+            scheme, _, cred = request.headers.get("authorization", "").partition(" ")
+            user, _, pw = base64.b64decode(cred).decode("utf-8").partition(":")
+            ok = scheme.lower() == "basic" and secrets.compare_digest(user.encode(), APP_USER.encode()) \
+                and secrets.compare_digest(pw.encode(), APP_PASSWORD.encode())
+        except Exception:
+            ok = False
+        if not ok:
+            return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Free Proxy Automator"'})
+    return await call_next(request)
+
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
+
+
+DISCOVERED_PATH = db.DATA_DIR / "discovered.json"
 DISCOVERED = []          # sources found inside meta sources (persisted so they show after restart)
 if DISCOVERED_PATH.exists():
     try:
@@ -284,7 +311,7 @@ def export_dir():
     if not d:
         return None
     p = Path(d)
-    return p if p.is_absolute() else ROOT / p
+    return p if p.is_absolute() else db.DATA_DIR / p
 
 
 def write_exports():
@@ -833,4 +860,5 @@ app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("app:app", host="127.0.0.1", port=8765, reload=False)
+    uvicorn.run("app:app", host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "8765")),
+                loop="asyncio", reload=False)

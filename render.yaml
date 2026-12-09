@@ -1,0 +1,26 @@
+# Render Blueprint: one always-on web service with a persistent disk for the SQLite database, settings and exports.
+# Disks need a paid instance type; on the free plan remove the `disk` block and DATA_DIR (data is then lost on
+# every restart and the service sleeps when idle, which stops scheduled runs).
+services:
+  - type: web
+    name: free-proxy-automator
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python app.py
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.10.11
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATA_DIR
+        value: /var/data
+      - key: APP_USER
+        value: admin
+      - key: APP_PASSWORD
+        generateValue: true
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
